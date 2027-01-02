@@ -85,7 +85,7 @@ def test_recommendation_does_not_treat_college_football_as_draw_sport(monkeypatc
         return "Analysis only. Only bet what you can afford to lose."
 
     monkeypatch.setattr(
-        "agent_modules.recommendation_agent_wrapper.complete_text",
+        "betting_edge.agents.recommendation.complete_text",
         fake_complete_text,
     )
     agent = RecommendationAgentLC()
@@ -197,8 +197,7 @@ def test_parse_user_query_uses_structured_payload(monkeypatch):
     import query_agent
 
     monkeypatch.setattr(
-        query_agent,
-        "parse_query_with_claude",
+        "betting_edge.agents.query.parse_query_with_claude",
         lambda system, user_query: {
             "sport_type": "football",
             "team_name": "Liverpool",

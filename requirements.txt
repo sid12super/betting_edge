@@ -19,18 +19,8 @@ tokenizers==0.14.1
 sentencepiece==0.2.3
 
 # ------------------------------
-# LANGCHAIN (STABLE VERSIONS)
-# Matching Pydantic v1. Used for parsers/runnables, not for LLM calls.
-# ------------------------------
-langchain==0.0.300
-langchain-core==0.1.23
-langchain-community==0.0.19
-
-# ------------------------------
 # ANTHROPIC (Claude)
-# Direct SDK: langchain 0.0.300 cannot drive current Claude models cleanly.
-# 0.100.x is the last 0.x line and stays compatible with pydantic 1 + anyio 3.
-# anthropic 2.x requires anyio>=4, which conflicts with langchain 0.0.300.
+# Direct SDK. 0.100.x stays compatible with pydantic 1.
 # ------------------------------
 anthropic==0.100.0
 
