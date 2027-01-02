@@ -5,7 +5,6 @@ from datetime import datetime
 from utils import (
     fetch_matches_from_db,
     init_data_agent,
-    get_db_connection,
     get_unique_leagues,
 )
 import os
@@ -20,9 +19,11 @@ from odds_agent import OddsAgent
 from agent_modules.prediction_agent_wrapper import PredictionAgentLC
 from agent_modules.verification_agent_wrapper import VerificationAgentLC
 from agent_modules.ethics_agent_wrapper import ethics_check_status
-from config import (
+from betting_edge.config import (
     DB_PATH,
+    FOOTBALL_LEAGUE_IDS,
     ODDS_TAB_SPORT_KEYS,
+    SCAN_LEAGUES,
     default_college_year,
     default_football_season,
     key_status_label,
@@ -31,6 +32,7 @@ from config import (
     secret_is_set,
     sport_key_name,
 )
+from betting_edge.data import repository
 from security import (
     admin_password_configured,
     admin_password_matches,
@@ -374,34 +376,14 @@ with st.sidebar:
     # Database status
     st.subheader("📊 Database Status")
     try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
         # Check tables exist before querying — on fresh deployment the file
         # exists but tables are created only after the first agent init
-        cursor.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='matches'"
-        )
-        if cursor.fetchone():
-            cursor.execute("SELECT COUNT(*) FROM matches")
-            match_count = cursor.fetchone()[0]
-            cursor.execute(
-                "SELECT COUNT(*) FROM match_stats"
-                if cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='match_stats'").fetchone()
-                else "SELECT 0"
-            )
-            stats_count = cursor.fetchone()[0]
-            cursor.execute(
-                "SELECT COUNT(*) FROM odds"
-                if cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='odds'").fetchone()
-                else "SELECT 0"
-            )
-            odds_count = cursor.fetchone()[0]
-            conn.close()
-            st.metric("Matches", match_count)
-            st.metric("Statistics", stats_count)
-            st.metric("Odds Entries", odds_count)
+        status = repository.database_status(DB_PATH)
+        if status is not None:
+            st.metric("Matches", status["matches"])
+            st.metric("Statistics", status["stats"])
+            st.metric("Odds Entries", status["odds"])
         else:
-            conn.close()
             st.info("Click 'Initialize Agent' to set up the database.")
     except Exception:
         st.info("Database not yet initialized")
@@ -449,14 +431,7 @@ with st.sidebar:
                 st.subheader("Fetch Data Manually")
 
                 if st.session_state.sport_type == "football":
-                    league_options = {
-                        "Premier League": 39,
-                        "La Liga": 140,
-                        "Serie A": 135,
-                        "Bundesliga": 78,
-                        "Ligue 1": 61,
-                        "Champions League": 2001,
-                    }
+                    league_options = FOOTBALL_LEAGUE_IDS
                     selected_league = st.selectbox(
                         "Select League", options=list(league_options.keys())
                     )
@@ -568,14 +543,7 @@ else:
                 gradient="linear-gradient(135deg,#00D2FF 0%,#7B2FFF 100%)",
             )
 
-            _SCAN_LEAGUES = {
-                "Premier League": "Premier League",
-                "La Liga": "Primera Division",
-                "Bundesliga": "Bundesliga",
-                "Serie A": "Serie A",
-                "Ligue 1": "Ligue 1",
-                "Champions League": "UEFA Champions League",
-            }
+            _SCAN_LEAGUES = SCAN_LEAGUES
 
             sc_col1, sc_col2, sc_col3 = st.columns([2, 1, 1])
             with sc_col1:
@@ -606,27 +574,9 @@ else:
                     st.warning(wait_msg)
                     st.stop()
                 _scan_league_db = _SCAN_LEAGUES[scan_league_label]
-                _conn = get_db_connection()
-                _scan_df = pd.read_sql_query(
-                    """SELECT match_id, match_date, home_team_id, home_team_name,
-                              away_team_id, away_team_name, league_name, season, status, sport_type
-                       FROM matches
-                       WHERE sport_type = 'football'
-                         AND league_name = ?
-                         AND status NOT IN (
-                             'FINISHED','COMPLETED','MATCH FINISHED','Match Finished',
-                             'finished','completed','Match Cancelled'
-                         )
-                         AND match_date >= datetime('now', '-1 day')
-                         AND match_id IS NOT NULL
-                         AND home_team_name IS NOT NULL AND home_team_name != ''
-                         AND away_team_name IS NOT NULL AND away_team_name != ''
-                       ORDER BY match_date ASC
-                       LIMIT ?""",
-                    _conn,
-                    params=(_scan_league_db, scan_match_limit()),
+                _scan_df = repository.scan_upcoming_matches(
+                    _scan_league_db, scan_match_limit(), DB_PATH
                 )
-                _conn.close()
 
                 if _scan_df.empty:
                     st.warning(
@@ -1308,31 +1258,10 @@ else:
         )
 
         if os.path.exists(DB_PATH):
-            conn = get_db_connection()
-            cursor = conn.cursor()
-
-            cursor.execute(
-                "SELECT COUNT(*) FROM matches WHERE match_date >= datetime('now', '-7 days') AND sport_type = ?",
-                (st.session_state.sport_type,),
-            )
-            recent_matches = cursor.fetchone()[0]
-
-            cursor.execute(
-                "SELECT COUNT(*) FROM matches WHERE match_date >= datetime('now') "
-                "AND status NOT IN ('Match Finished', 'Match Cancelled', 'completed') "
-                "AND sport_type = ?",
-                (st.session_state.sport_type,),
-            )
-            upcoming_matches = cursor.fetchone()[0]
-
-            cursor.execute(
-                "SELECT COUNT(DISTINCT m.match_id) "
-                "FROM odds o JOIN matches m ON o.match_id = m.match_id "
-                "WHERE m.sport_type = ?",
-                (st.session_state.sport_type,),
-            )
-            matches_with_odds = cursor.fetchone()[0]
-            conn.close()
+            counts = repository.dashboard_counts(st.session_state.sport_type, DB_PATH)
+            recent_matches = counts["recent_matches"]
+            upcoming_matches = counts["upcoming_matches"]
+            matches_with_odds = counts["matches_with_odds"]
 
             render_card(
                 "Database Overview", icon="📊",
@@ -1496,15 +1425,7 @@ else:
                 # ── DB Coverage pie ───────────────────────────────────────────
                 st.markdown("**Matches Stored in Database by League**")
                 st.caption("Shows what's already fetched — gaps here = use Manual Data Tools to fill")
-                _pie_conn = get_db_connection()
-                _pie_df = pd.read_sql_query(
-                    "SELECT league_name, COUNT(*) as matches FROM matches "
-                    "WHERE sport_type = ? AND league_name IS NOT NULL "
-                    "GROUP BY league_name ORDER BY matches DESC",
-                    _pie_conn,
-                    params=(st.session_state.sport_type,),
-                )
-                _pie_conn.close()
+                _pie_df = repository.league_coverage(st.session_state.sport_type, DB_PATH)
                 if not _pie_df.empty:
                     _pie_colors = [_LEAGUE_COLORS[i % len(_LEAGUE_COLORS)] for i in range(len(_pie_df))]
                     _fig_pie = px.pie(
@@ -1590,20 +1511,7 @@ else:
     with tab3:
         st.header("Team Statistics")
         if os.path.exists(DB_PATH):
-            conn = get_db_connection()
-            query = (
-                "SELECT DISTINCT home_team_name as team_name, home_team_id as team_id "
-                "FROM matches WHERE sport_type = ? "
-                "UNION "
-                "SELECT DISTINCT away_team_name, away_team_id FROM matches WHERE sport_type = ? "
-                "ORDER BY team_name"
-            )
-            teams_df = pd.read_sql_query(
-                query,
-                conn,
-                params=(st.session_state.sport_type, st.session_state.sport_type),
-            )
-            conn.close()
+            teams_df = repository.list_teams(st.session_state.sport_type, DB_PATH)
 
             if not teams_df.empty:
                 selected_team = st.selectbox(
@@ -1732,25 +1640,7 @@ else:
                             st.error(safe_error_message(e, "Could not fetch odds."))
             
             st.markdown("### 🗄️ Stored Odds (Database)")
-            conn = get_db_connection()
-            query = """
-                SELECT
-                    m.league_name,
-                    m.match_date,
-                    m.home_team_name,
-                    o.home_team_odds,
-                    o.draw_odds,
-                    o.away_team_odds,
-                    m.away_team_name,
-                    o.bookmaker
-                FROM odds o
-                JOIN matches m ON o.match_id = m.match_id
-                WHERE m.sport_type = ?
-                ORDER BY m.match_date DESC
-                LIMIT 50;
-            """
-            stored_odds_df = pd.read_sql_query(query, conn, params=(st.session_state.sport_type,))
-            conn.close()
+            stored_odds_df = repository.stored_odds(st.session_state.sport_type, DB_PATH)
 
             if not stored_odds_df.empty:
                 st.dataframe(stored_odds_df, use_container_width=True)

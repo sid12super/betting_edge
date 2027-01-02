@@ -1,3 +1,21 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "betting-edge"
+version = "0.1.0"
+description = "Multi-agent sports betting decision support for football, college football, and basketball."
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["betting_edge*"]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 140

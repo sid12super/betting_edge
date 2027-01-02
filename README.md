@@ -187,28 +187,37 @@ The app starts even if keys are missing and shows which secrets still need to be
 ## 📁 Project Structure
 
 ```
-betting_edge/
-├── agent_modules/
+betting_edge/                         # Application package (Wave 1 foundation)
+│   ├── config.py                     # Secrets, DB path, sports, leagues, limits
+│   └── data/
+│       ├── providers.py              # football-data.org, CFBD, CBBD, Odds API
+│       ├── repository.py             # SQLite access
+│       └── team_names.py             # Aliases and fuzzy matching
+agent_modules/
 │   ├── prediction_agent_wrapper.py   # XGBoost probabilities
 │   ├── verification_agent_wrapper.py # Odds & value edge
 │   ├── behavior_agent_wrapper.py     # DQN risk profiling
 │   ├── recommendation_agent_wrapper.py
 │   └── ethics_agent_wrapper.py       # DistilBERT safety check
-├── pipelines/
+pipelines/
 │   └── pipeline.py                   # Orchestrates all agents
-├── models/
+models/
 │   ├── dqn_model.pth
 │   └── ethics_classifier/
-├── session_logs/                     # Per-session JSON analysis logs
-├── data_agent.py                     # Fetches & stores match data
-├── odds_agent.py                     # The Odds API integration
-├── query_agent.py                    # NLP query parser
-├── llm_client.py                     # Lazy Anthropic Claude client
-├── config.py                         # Secrets, DB path, sport helpers
-├── utils.py
-├── streamlit_app.py
-└── requirements.txt
+docs/REFACTOR_PLAN.md                 # Wave ownership and review rubric
+data_agent.py                         # Deprecated DataAgent compatibility wrapper
+odds_agent.py                         # Deprecated OddsAgent re-export
+query_agent.py                        # NLP query parser
+llm_client.py                         # Lazy Anthropic Claude client
+config.py                             # Deprecated re-export of betting_edge.config
+team_matching.py                      # Deprecated re-export of team_names
+utils.py
+streamlit_app.py                      # Streamlit Cloud entrypoint
+pyproject.toml
+requirements.txt                      # Installed by Streamlit Cloud
 ```
+
+See `docs/REFACTOR_PLAN.md` for the remaining UI and agents waves.
 
 ---
 
