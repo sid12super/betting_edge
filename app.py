@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from agent_modules.ethics_agent_wrapper import ethics_check_status
+from betting_edge.agents.ethics import ethics_check_status
 from betting_edge.config import missing_secrets
 from ui.assistant_tab import render_assistant_tab
 from ui.dashboard import render_dashboard_tab

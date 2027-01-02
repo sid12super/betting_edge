@@ -7,11 +7,11 @@ from typing import Optional
 
 import streamlit as st
 
-from agent_modules.prediction_agent_wrapper import PredictionAgentLC
-from agent_modules.verification_agent_wrapper import VerificationAgentLC
+from betting_edge.agents.prediction import PredictionAgent, load_prediction_agent
+from betting_edge.agents.verification import VerificationAgent, load_verification_agent
 from betting_edge.config import secret_is_set
 from betting_edge.data.providers import OddsAgent
-from pipelines.pipeline import BettingEdgePipeline
+from betting_edge.pipeline import BettingEdgePipeline, load_pipeline
 from security import odds_cache_ttl_seconds, safe_error_message
 from utils import init_data_agent
 
@@ -36,17 +36,17 @@ def ensure_session_state() -> None:
 
 @st.cache_resource(show_spinner=False)
 def get_cached_pipeline() -> BettingEdgePipeline:
-    return BettingEdgePipeline()
+    return load_pipeline()
 
 
 @st.cache_resource(show_spinner=False)
-def get_cached_prediction_agent() -> PredictionAgentLC:
-    return PredictionAgentLC()
+def get_cached_prediction_agent() -> PredictionAgent:
+    return load_prediction_agent()
 
 
 @st.cache_resource(show_spinner=False)
-def get_cached_verification_agent(sport_type: str) -> VerificationAgentLC:
-    return VerificationAgentLC(sport_type=sport_type)
+def get_cached_verification_agent(sport_type: str) -> VerificationAgent:
+    return load_verification_agent(sport_type=sport_type)
 
 
 @st.cache_data(ttl=odds_cache_ttl_seconds(), show_spinner=False)
