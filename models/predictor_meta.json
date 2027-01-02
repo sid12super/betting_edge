@@ -1,0 +1,227 @@
+{
+  "created_at": "2027-01-02T16:08:41.864785+00:00",
+  "feature_columns": [
+    "elo_home",
+    "elo_away",
+    "elo_diff",
+    "form_pts_home",
+    "form_pts_away",
+    "gf_home",
+    "ga_home",
+    "gf_away",
+    "ga_away",
+    "win_rate_home",
+    "win_rate_away",
+    "rest_home",
+    "rest_away",
+    "rest_diff",
+    "games_home",
+    "games_away",
+    "home_adv"
+  ],
+  "sports": {
+    "football": {
+      "n_matches": 9672,
+      "n_classes": 3,
+      "class_names": [
+        "home_win",
+        "draw",
+        "away_win"
+      ],
+      "has_draw": true,
+      "model_path": "models/football_xgb.json",
+      "calibration": {
+        "method": "isotonic",
+        "used": true
+      },
+      "eval": {
+        "sport_type": "football",
+        "n_matches": 9672,
+        "n_eval": 9351,
+        "n_classes": 3,
+        "class_names": [
+          "home_win",
+          "draw",
+          "away_win"
+        ],
+        "model": {
+          "n": 9351,
+          "accuracy": 0.501336755427227,
+          "log_loss": 1.0235686868996714,
+          "brier": 0.6100104631559954,
+          "ece": 0.0366600964438822
+        },
+        "legacy_team_ids": {
+          "n": 9351,
+          "accuracy": 0.47823762164474387,
+          "log_loss": 1.0426408454955223,
+          "brier": 0.6252878418780894,
+          "ece": 0.008312078265541796
+        },
+        "base_rate": {
+          "n": 9351,
+          "accuracy": 0.43749331622286386,
+          "log_loss": 1.0725537803815068,
+          "brier": 0.648962596231031,
+          "ece": 0.003753468500946669
+        },
+        "bookmaker": {
+          "n": 9351,
+          "accuracy": 0.5385520265212277,
+          "log_loss": 0.9704883663100258,
+          "brier": 0.5770491087808158,
+          "ece": 0.014368036766552308,
+          "coverage": 9351
+        },
+        "calibration": {
+          "raw_second_half": {
+            "n": 4676,
+            "accuracy": 0.5100513259195893,
+            "log_loss": 1.0038833824177613,
+            "brier": 0.5991899743648829,
+            "ece": 0.027056766676840396
+          },
+          "method": "isotonic",
+          "calibrated_second_half": {
+            "n": 4676,
+            "accuracy": 0.5175363558597091,
+            "log_loss": 1.0013500152262882,
+            "brier": 0.5983455641734,
+            "ece": 0.013208669927130753
+          },
+          "used_in_production": true
+        }
+      }
+    },
+    "college_football": {
+      "n_matches": 4600,
+      "n_classes": 2,
+      "class_names": [
+        "home_win",
+        "away_win"
+      ],
+      "has_draw": false,
+      "model_path": "models/college_football_xgb.json",
+      "calibration": {
+        "method": "isotonic",
+        "used": true
+      },
+      "eval": {
+        "sport_type": "college_football",
+        "n_matches": 4600,
+        "n_eval": 4282,
+        "n_classes": 2,
+        "class_names": [
+          "home_win",
+          "away_win"
+        ],
+        "model": {
+          "n": 4282,
+          "accuracy": 0.7050443717888837,
+          "log_loss": 0.5719650958391536,
+          "brier": 0.38858141125778667,
+          "ece": 0.036986688415784744
+        },
+        "legacy_team_ids": {
+          "n": 4282,
+          "accuracy": 0.6349836524988324,
+          "log_loss": 0.6554552416265046,
+          "brier": 0.4587094329014741,
+          "ece": 0.03180372139383005
+        },
+        "base_rate": {
+          "n": 4282,
+          "accuracy": 0.6289117234936945,
+          "log_loss": 0.6650223792229938,
+          "brier": 0.47158070120790707,
+          "ece": 0.017399008202514214
+        },
+        "bookmaker": null,
+        "calibration": {
+          "raw_second_half": {
+            "n": 2141,
+            "accuracy": 0.7225595516113965,
+            "log_loss": 0.5404265032998421,
+            "brier": 0.3650645270377681,
+            "ece": 0.02142832295812853
+          },
+          "method": "isotonic",
+          "calibrated_second_half": {
+            "n": 2141,
+            "accuracy": 0.727697337692667,
+            "log_loss": 0.5532518468729369,
+            "brier": 0.3697256053998242,
+            "ece": 0.03575154441609807
+          },
+          "used_in_production": false
+        }
+      }
+    },
+    "basketball": {
+      "n_matches": 18835,
+      "n_classes": 2,
+      "class_names": [
+        "home_win",
+        "away_win"
+      ],
+      "has_draw": false,
+      "model_path": "models/basketball_xgb.json",
+      "calibration": {
+        "method": "isotonic",
+        "used": true
+      },
+      "eval": {
+        "sport_type": "basketball",
+        "n_matches": 18835,
+        "n_eval": 17443,
+        "n_classes": 2,
+        "class_names": [
+          "home_win",
+          "away_win"
+        ],
+        "model": {
+          "n": 17443,
+          "accuracy": 0.7077910909820558,
+          "log_loss": 0.5488673397852317,
+          "brier": 0.37452155814821564,
+          "ece": 0.021852044583590472
+        },
+        "legacy_team_ids": {
+          "n": 17443,
+          "accuracy": 0.6610674769248409,
+          "log_loss": 0.6410445892079044,
+          "brier": 0.4476543732258696,
+          "ece": 0.03653719886403798
+        },
+        "base_rate": {
+          "n": 17443,
+          "accuracy": 0.6619274207418449,
+          "log_loss": 0.6447428226438402,
+          "brier": 0.45172210756149994,
+          "ece": 0.029341938783879258
+        },
+        "bookmaker": null,
+        "calibration": {
+          "raw_second_half": {
+            "n": 8722,
+            "accuracy": 0.7119926622334327,
+            "log_loss": 0.5479879215271944,
+            "brier": 0.37371772517452423,
+            "ece": 0.021004657777316457
+          },
+          "method": "isotonic",
+          "calibrated_second_half": {
+            "n": 8722,
+            "accuracy": 0.7091263471680808,
+            "log_loss": 0.547035547234731,
+            "brier": 0.3729052638768008,
+            "ece": 0.011955596002892931
+          },
+          "used_in_production": true
+        }
+      }
+    }
+  },
+  "data_source": "Committed sample CSVs in data/sample/ (football-data.co.uk, SportsDataverse CFB/CBB schedules). API keys were not used.",
+  "db_path": "/tmp/betting_edge_sample_ih5os7q5.db"
+}

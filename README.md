@@ -47,21 +47,25 @@ Converts your natural-language question into structured parameters the pipeline 
 See the **[Accepted Query Formats](#-accepted-query-formats)** section below.
 
 ### 2. Prediction Model (XGBoost)
-Outputs three probabilities for the selected match:
+Uses a separate model for soccer, college football, and college basketball. Features are computed only from matches before kickoff: Elo-style ratings, recent form, goals/points for and against, and rest days.
+
+Outputs probabilities for the selected match:
 
 | Metric | What it means |
 |---|---|
 | **Home Win %** | Probability the home team wins |
-| **Draw %** | Probability the match ends level |
+| **Draw %** | Probability the match ends level. Always `0` for college football and basketball |
 | **Away Win %** | Probability the away team wins |
 | **Predicted Winner** | The outcome with the highest probability |
 
+Walk-forward metrics are in [`docs/model_eval.md`](docs/model_eval.md). Retraining instructions are below.
+
 ### 3. Value Verification
-Compares the model's probabilities against live bookmaker odds.
+Compares the model's probabilities against bookmaker odds after removing the bookmaker margin.
 
 | Metric | What it means |
 |---|---|
-| **Raw Value Edge** | `model probability − market implied probability`. Positive = the model thinks the market is underpricing that outcome |
+| **Raw Value Edge** | `model probability − de-vigged market probability`. Positive = the model thinks the market is underpricing that outcome |
 | **Rating** | Low / Medium / High — how significant the edge is |
 | **Confidence** | How strongly the model and market agree |
 | **Recommended Bet Side** | The outcome with the best value given your risk setting |
@@ -182,6 +186,19 @@ streamlit run streamlit_app.py
 
 The app starts even if keys are missing and shows which secrets still need to be set.
 
+**4. Retrain the prediction models**
+```bash
+# After the app has stored finished matches in betting_edge.db:
+python -m training.train --db betting_edge.db
+
+# Without API keys, rebuild from the committed sample CSVs:
+python -m training.train --sample
+```
+
+`python train_xgboost.py --sample` is the same command. Artifacts are written to `models/football_xgb.json`, `models/college_football_xgb.json`, `models/basketball_xgb.json`, `models/calibrators.pkl`, and `models/predictor_meta.json`. A copy of the soccer model is also saved as `xgb_model.json`. These files are small enough for Streamlit Community Cloud and do not use Git LFS.
+
+Stored odds older than `ODDS_STALENESS_HOURS` (default 6) are treated as stale. Override that window with the `ODDS_STALENESS_HOURS` environment variable.
+
 ---
 
 ## 📁 Project Structure
@@ -203,8 +220,14 @@ pipelines/
 │   └── pipeline.py                   # Orchestrates all agents
 models/
 │   ├── dqn_model.pth
+│   ├── football_xgb.json
+│   ├── college_football_xgb.json
+│   ├── basketball_xgb.json
 │   └── ethics_classifier/
+training/                             # Feature pipeline, walk-forward eval, CLI
+data/sample/                          # Cached sample matches/odds for retraining without keys
 docs/REFACTOR_PLAN.md                 # Wave ownership and review rubric
+docs/model_eval.md                    # Walk-forward metrics
 data_agent.py                         # Deprecated DataAgent compatibility wrapper
 odds_agent.py                         # Deprecated OddsAgent re-export
 query_agent.py                        # NLP query parser
