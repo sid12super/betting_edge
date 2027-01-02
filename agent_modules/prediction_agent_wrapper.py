@@ -1,9 +1,7 @@
 # /agent_modules/prediction_agent_wrapper.py (NEW/UPDATED FILE)
 
 import pickle
-import json
 from xgboost import XGBClassifier
-import pandas as pd
 import numpy as np
 
 class PredictionAgentLC: # Renamed for consistency, but acts as the wrapper for XGBoost

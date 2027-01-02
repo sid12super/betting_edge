@@ -4,8 +4,13 @@ __pycache__/
 
 # Environment
 .env
+.streamlit/secrets.toml
 # Ignore the CLAUDE.md file which contains sensitive information
 CLAUDE.md
+
+# Test / lint caches
+.pytest_cache/
+.ruff_cache/
 
 # Database
 *.db

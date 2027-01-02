@@ -1,39 +1,46 @@
 # /streamlit_app.py
 import streamlit as st
-import sqlite3
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime
 from utils import (
     fetch_matches_from_db,
     init_data_agent,
     get_db_connection,
     get_unique_leagues,
-    #fetch_match_stats,
-    #fetch_odds # This can likely be removed if DataAgent.fetch_odds is used directly
 )
 import os
-from data_agent import DataAgent
-from dotenv import load_dotenv
 from typing import Optional
 import uuid
 import json
 from pathlib import Path
-from datetime import datetime
+import textwrap as _tw
 
-# Existing query agent import (still used inside the pipeline)
-from query_agent import parse_user_query
-
-# New unified multi agent flow
 from pipelines.pipeline import BettingEdgePipeline
-
-# NEW: Odds API agent
 from odds_agent import OddsAgent
-
-# Scan Mode — direct agent access for batching
 from agent_modules.prediction_agent_wrapper import PredictionAgentLC
 from agent_modules.verification_agent_wrapper import VerificationAgentLC
-
-load_dotenv()
+from agent_modules.ethics_agent_wrapper import ethics_check_status
+from config import (
+    DB_PATH,
+    ODDS_TAB_SPORT_KEYS,
+    default_college_year,
+    default_football_season,
+    key_status_label,
+    missing_secrets,
+    season_input_max,
+    secret_is_set,
+    sport_key_name,
+)
+from security import (
+    admin_password_configured,
+    admin_password_matches,
+    check_rate_limit,
+    max_query_chars,
+    odds_cache_ttl_seconds,
+    safe_error_message,
+    sanitize_user_query,
+    scan_match_limit,
+)
 
 # Page configuration
 st.set_page_config(
@@ -126,8 +133,6 @@ footer{visibility:hidden;}
 
 
 # ── Gradient card helper ───────────────────────────────────────────────────────
-import textwrap as _tw
-
 def render_card(title: str, content_html: str,
                 gradient: str = "linear-gradient(135deg,#00D2FF 0%,#7B2FFF 55%,#FF0080 100%)",
                 icon: str = ""):
@@ -145,16 +150,7 @@ def render_card(title: str, content_html: str,
     )
     st.markdown(html, unsafe_allow_html=True)
 
-# Initialize session state from environment variables
-if "api_key_football" not in st.session_state:
-    st.session_state.api_key_football = os.getenv("API_KEY_FOOTBALL", "KEY_NOT_FOUND")
-if "api_key_cfb" not in st.session_state:
-    st.session_state.api_key_cfb = os.getenv("API_KEY_CFB", "KEY_NOT_FOUND")
-if "api_key_basketball" not in st.session_state:
-    st.session_state.api_key_basketball = os.getenv("API_KEY_BASKETBALL", "KEY_NOT_FOUND")
-# Ensure Odds API key is loaded for OddsAgent
-if "odds_api_key" not in st.session_state:
-    st.session_state.odds_api_key = os.getenv("ODDS_API_KEY", "KEY_NOT_FOUND")
+# Do not copy secret values into session state.
 
 if "data_agent" not in st.session_state:
     st.session_state.data_agent = None
@@ -175,21 +171,29 @@ if "scan_league_label" not in st.session_state:
     st.session_state.scan_league_label = ""
 
 
-# NEW: helper to map our sport_type -> Odds API sport key
-# This mapping should ideally *mirror* the more detailed mapping in DataAgent
-# or be moved to a common config/utility file.
-# For simplicity here, I'll keep it as a direct map.
+@st.cache_resource(show_spinner=False)
+def get_cached_pipeline() -> BettingEdgePipeline:
+    return BettingEdgePipeline()
+
+
+@st.cache_resource(show_spinner=False)
+def get_cached_prediction_agent() -> PredictionAgentLC:
+    return PredictionAgentLC()
+
+
+@st.cache_resource(show_spinner=False)
+def get_cached_verification_agent(sport_type: str) -> VerificationAgentLC:
+    return VerificationAgentLC(sport_type=sport_type)
+
+
+@st.cache_data(ttl=odds_cache_ttl_seconds(), show_spinner=False)
+def cached_upcoming_odds(sport: str, regions: str, markets: str):
+    agent = OddsAgent()
+    return agent.get_upcoming_odds(sport=sport, regions=regions, markets=markets)
+
+
 def map_sport_to_odds_api(sport_type: str) -> str:
-    # This is a basic mapping for the `Odds` tab.
-    # The `DataAgent` has a more sophisticated mapping including leagues.
-    # For the `Odds` tab, we generally query broader categories.
-    mapping = {
-        "football": "soccer", # Use a broader category for general display
-        "college_football": "americanfootball_ncaaf",
-        "basketball": "basketball_ncaab", # Assuming college basketball for now
-    }
-    # Provide a more general fallback if a specific sport_type is added later
-    return mapping.get(sport_type, "soccer")
+    return ODDS_TAB_SPORT_KEYS.get(sport_type, "soccer")
 
 
 # NEW: helper to lazily init OddsAgent
@@ -197,15 +201,15 @@ def get_odds_agent() -> Optional[OddsAgent]:
     if st.session_state.odds_agent is None:
         try:
             # Pass the API key to the OddsAgent constructor
-            if st.session_state.odds_api_key == "KEY_NOT_FOUND":
-                st.error("Odds API Key not found. Please set ODDS_API_KEY in your .env file.")
+            if not secret_is_set("ODDS_API_KEY"):
+                st.error("Odds API Key not found. Please set ODDS_API_KEY in Streamlit secrets or your .env file.")
                 return None
-            st.session_state.odds_agent = OddsAgent(api_key=st.session_state.odds_api_key)
+            st.session_state.odds_agent = OddsAgent()
         except ValueError as e: # Catch the specific ValueError from OddsAgent
-            st.error(f"Failed to initialize Odds API: {e}")
+            st.error(safe_error_message(e, "Failed to initialize the Odds API. Check that ODDS_API_KEY is set."))
             st.session_state.odds_agent = None
         except Exception as e:
-            st.error(f"An unexpected error occurred initializing Odds API: {e}")
+            st.error(safe_error_message(e, "An unexpected error occurred initializing the Odds API."))
             st.session_state.odds_agent = None
     return st.session_state.odds_agent
 
@@ -271,7 +275,7 @@ def build_odds_dataframe(odds_data):
                 }
             )
         except Exception as e:
-            st.error(f"Error processing odds event: {e}")
+            st.error(safe_error_message(e, "Could not process one odds event."))
             continue
 
     return pd.DataFrame(rows)
@@ -280,6 +284,21 @@ def build_odds_dataframe(odds_data):
 # ── App Header ────────────────────────────────────────────────────────────────
 st.markdown('<div class="be-header">⚽ Betting Edge</div>', unsafe_allow_html=True)
 st.markdown('<div class="be-subtitle">AI-Powered Sports Intelligence · Prediction · Verification · Ethics</div>', unsafe_allow_html=True)
+
+_missing = missing_secrets()
+if _missing:
+    st.warning(
+        "Missing API keys: "
+        + ", ".join(_missing)
+        + ". Add them to Streamlit secrets or a local `.env` file. "
+        "The app can start without them, but queries, live data, and recommendations need the matching keys."
+    )
+if ethics_check_status() != "active":
+    st.warning(
+        "Ethics check is disabled. Recommendations will be flagged as not safety-checked "
+        "and bet suggestions will be blocked until the classifier model is available."
+    )
+
 st.divider()
 
 # Sidebar configuration
@@ -299,26 +318,26 @@ with st.sidebar:
         ),
     )
 
-    # API Key Display
-    api_key_map = {
-        "football": st.session_state.api_key_football,
-        "college_football": st.session_state.api_key_cfb,
-        "basketball": st.session_state.api_key_basketball,
-    }
-    current_key = api_key_map.get(sport_type, "KEY_NOT_FOUND")
+    # API key status only — never display key material
     st.text_input(
         "Data Source API Key",
-        value="****" + current_key[-8:]
-        if current_key != "KEY_NOT_FOUND"
-        else "Not Set",
+        value=key_status_label(secret_is_set(sport_key_name(sport_type))),
         disabled=True,
     )
-    # Display Odds API Key separately
     st.text_input(
         "Odds API Key (TheOddsAPI)",
-        value="****" + st.session_state.odds_api_key[-8:]
-        if st.session_state.odds_api_key != "KEY_NOT_FOUND"
-        else "Not Set",
+        value=key_status_label(secret_is_set("ODDS_API_KEY")),
+        disabled=True,
+    )
+    st.text_input(
+        "Anthropic API Key",
+        value=key_status_label(secret_is_set("ANTHROPIC_API_KEY")),
+        disabled=True,
+    )
+    ethics_status_label = "Active" if ethics_check_status() == "active" else "Disabled"
+    st.text_input(
+        "Ethics Check",
+        value=ethics_status_label,
         disabled=True,
     )
 
@@ -410,67 +429,99 @@ with st.sidebar:
 
     st.divider()
 
-    # Manual data fetching
+    # Manual data fetching is an admin-only, DB-writing surface.
     if st.session_state.data_agent:
-        with st.expander("🛠️ Manual Data Tools"):
-            st.subheader("Fetch Data Manually")
+        if not admin_password_configured():
+            st.caption("Manual data tools are disabled until ADMIN_PASSWORD is set.")
+        else:
+            if "admin_unlocked" not in st.session_state:
+                st.session_state.admin_unlocked = False
+            if not st.session_state.admin_unlocked:
+                admin_candidate = st.text_input("Admin password", type="password", key="admin_password_input")
+                if st.button("Unlock admin tools"):
+                    if admin_password_matches(admin_candidate):
+                        st.session_state.admin_unlocked = True
+                        st.rerun()
+                    else:
+                        st.error("Incorrect admin password.")
+        if st.session_state.get("admin_unlocked"):
+            with st.expander("🛠️ Manual Data Tools"):
+                st.subheader("Fetch Data Manually")
 
-            if st.session_state.sport_type == "football":
-                league_options = {
-                    "Premier League": 39,
-                    "La Liga": 140,
-                    "Serie A": 135,
-                    "Bundesliga": 78,
-                    "Ligue 1": 61,
-                    "Champions League": 2001,
-                }
-                selected_league = st.selectbox(
-                    "Select League", options=list(league_options.keys())
-                )
-                season = st.number_input(
-                    "Season", min_value=2020, max_value=2026, value=2023
-                )
+                if st.session_state.sport_type == "football":
+                    league_options = {
+                        "Premier League": 39,
+                        "La Liga": 140,
+                        "Serie A": 135,
+                        "Bundesliga": 78,
+                        "Ligue 1": 61,
+                        "Champions League": 2001,
+                    }
+                    selected_league = st.selectbox(
+                        "Select League", options=list(league_options.keys())
+                    )
+                    season = st.number_input(
+                        "Season",
+                        min_value=2020,
+                        max_value=season_input_max(),
+                        value=default_football_season(),
+                    )
 
-                if st.button("📥 Fetch Matches"):
-                    with st.spinner("Fetching..."):
-                        try:
-                            league_id = league_options[selected_league]
-                            matches = st.session_state.data_agent.fetch_matches(
-                                league_id=league_id, season=season
-                            )
-                            if matches:
-                                count = 0
-                                for m in matches:
-                                    st.session_state.data_agent.store_match(m)
-                                    count += 1
-                                st.success(f"Stored {count} matches!")
-                                st.rerun() # Rerun to update dashboard counts
-                            else:
-                                st.warning("No matches found.")
-                        except Exception as e:
-                            st.error(f"Error: {e}")
+                    if st.button("📥 Fetch Matches"):
+                        allowed, wait_msg = check_rate_limit(
+                            "data_fetch", st.session_state.get("session_id", "anon")
+                        )
+                        if not allowed:
+                            st.warning(wait_msg)
+                        else:
+                            with st.spinner("Fetching..."):
+                                try:
+                                    league_id = league_options[selected_league]
+                                    matches = st.session_state.data_agent.fetch_matches(
+                                        league_id=league_id, season=season
+                                    )
+                                    if matches:
+                                        count = 0
+                                        for m in matches:
+                                            st.session_state.data_agent.store_match(m)
+                                            count += 1
+                                        st.success(f"Stored {count} matches!")
+                                        st.rerun()
+                                    else:
+                                        st.warning("No matches found.")
+                                except Exception as e:
+                                    st.error(safe_error_message(e, "Could not fetch matches."))
 
-            else: # College Football/Basketball
-                year = st.number_input(
-                    "Year", min_value=2020, max_value=2026, value=2024
-                )
-                if st.button("📥 Fetch Games"):
-                    with st.spinner("Fetching..."):
-                        try:
-                            matches = st.session_state.data_agent.fetch_matches(
-                                year=year
-                            )
-                            if matches:
-                                count = 0
-                                for m in matches:
-                                    st.session_state.data_agent.store_match(m)
-                                    count += 1
-                                st.success(f"Stored {count} games!")
-                                st.rerun() # Rerun to update dashboard counts
-                            else:
-                                st.warning("No games found.")
-                        except Exception as e:
-                            st.error(f"Error: {e}")
+                else:
+                    year = st.number_input(
+                        "Year",
+                        min_value=2020,
+                        max_value=season_input_max(),
+                        value=default_college_year(),
+                    )
+                    if st.button("📥 Fetch Games"):
+                        allowed, wait_msg = check_rate_limit(
+                            "data_fetch", st.session_state.get("session_id", "anon")
+                        )
+                        if not allowed:
+                            st.warning(wait_msg)
+                        else:
+                            with st.spinner("Fetching..."):
+                                try:
+                                    matches = st.session_state.data_agent.fetch_matches(
+                                        year=year
+                                    )
+                                    if matches:
+                                        count = 0
+                                        for m in matches:
+                                            st.session_state.data_agent.store_match(m)
+                                            count += 1
+                                        st.success(f"Stored {count} games!")
+                                        st.rerun()
+                                    else:
+                                        st.warning("No games found.")
+                                except Exception as e:
+                                    st.error(safe_error_message(e, "Could not fetch games."))
 
 
 # Main content
@@ -548,6 +599,12 @@ else:
                 )
 
             if st.button("Scan League", key="scan_run_btn", type="primary"):
+                allowed, wait_msg = check_rate_limit(
+                    "scan", st.session_state.get("session_id", "anon")
+                )
+                if not allowed:
+                    st.warning(wait_msg)
+                    st.stop()
                 _scan_league_db = _SCAN_LEAGUES[scan_league_label]
                 _conn = get_db_connection()
                 _scan_df = pd.read_sql_query(
@@ -565,9 +622,9 @@ else:
                          AND home_team_name IS NOT NULL AND home_team_name != ''
                          AND away_team_name IS NOT NULL AND away_team_name != ''
                        ORDER BY match_date ASC
-                       LIMIT 20""",
+                       LIMIT ?""",
                     _conn,
-                    params=(_scan_league_db,),
+                    params=(_scan_league_db, scan_match_limit()),
                 )
                 _conn.close()
 
@@ -578,8 +635,8 @@ else:
                     )
                     st.session_state.scan_results = None
                 else:
-                    _pred_agent = PredictionAgentLC()
-                    _verif_agent = VerificationAgentLC(sport_type="football")
+                    _pred_agent = get_cached_prediction_agent()
+                    _verif_agent = get_cached_verification_agent("football")
                     _scan_results = []
                     _prog = st.progress(0, text="Starting scan…")
                     for _idx, (_, _row) in enumerate(_scan_df.iterrows()):
@@ -776,7 +833,10 @@ else:
                 st.session_state.user_risk_tolerance = risk_tolerance
 
             user_query_tab1 = st.text_input(
-                "Ask the Assistant:", placeholder="Type your request here...", key="user_query_tab1"
+                "Ask the Assistant:",
+                placeholder="Type your request here...",
+                key="user_query_tab1",
+                max_chars=max_query_chars(),
             )
 
             if "pipeline_results" not in st.session_state:
@@ -787,14 +847,27 @@ else:
             selected_match_for_analysis = None
 
             if st.button("🚀 Run Initial Query") and user_query_tab1:
-                # Pass the initialized data_agent to the pipeline
-                pipeline = BettingEdgePipeline()
-
-                with st.spinner("Running initial query and data agent..."):
-                    result = pipeline.run(user_query_tab1)
-                    st.session_state.pipeline_results = result
-                    st.session_state.deep_analysis_results = None
-                st.experimental_rerun()
+                cleaned_query = sanitize_user_query(user_query_tab1)
+                if not cleaned_query:
+                    st.error("Please enter a query.")
+                elif not secret_is_set("ANTHROPIC_API_KEY"):
+                    st.error("ANTHROPIC_API_KEY is missing. Set it in Streamlit secrets or your .env file to run queries.")
+                else:
+                    allowed, wait_msg = check_rate_limit(
+                        "llm", st.session_state.get("session_id", "anon")
+                    )
+                    if not allowed:
+                        st.warning(wait_msg)
+                    else:
+                        try:
+                            pipeline = get_cached_pipeline()
+                            with st.spinner("Running initial query and data agent..."):
+                                result = pipeline.run(cleaned_query)
+                                st.session_state.pipeline_results = result
+                                st.session_state.deep_analysis_results = None
+                            st.rerun()
+                        except Exception:
+                            st.error("Could not run the query. Check your API keys and try again.")
 
             if st.session_state.pipeline_results:
                 initial_query_result = st.session_state.pipeline_results
@@ -819,56 +892,64 @@ else:
                             selected_match_for_analysis = match_options[selected_match_key]
 
                             if st.button("▶️ Run Deep Analysis for Selected Match", key="run_deep_analysis_button"):
-                                # Build user context for behavior agent
-                                user_context = {
-                                    "risk_tolerance": st.session_state.get("user_risk_tolerance", "Medium"),
-                                    "user_id": "default_user",
-                                }
-
-                                pipeline = BettingEdgePipeline()
-                                with st.spinner("Running prediction, verification, behavior, recommendation, and ethics agents..."):
-                                    deep_analysis_results = pipeline.run_deep_analysis(
-                                        selected_match_for_analysis,
-                                        user_context=user_context,
+                                if not secret_is_set("ANTHROPIC_API_KEY"):
+                                    st.error("ANTHROPIC_API_KEY is missing. Set it in Streamlit secrets or your .env file to run deep analysis.")
+                                else:
+                                    allowed, wait_msg = check_rate_limit(
+                                        "llm", st.session_state.get("session_id", "anon")
                                     )
-                                    st.session_state.deep_analysis_results = deep_analysis_results
+                                    if not allowed:
+                                        st.warning(wait_msg)
+                                        st.stop()
+                                    user_context = {
+                                        "risk_tolerance": st.session_state.get("user_risk_tolerance", "Medium"),
+                                        "user_id": "default_user",
+                                    }
 
-                                    # 🔹 NEW: persist this analysis to a per-session JSON log
                                     try:
-                                        session_id = st.session_state.get("session_id", "unknown_session")
-                                        log_dir = Path("session_logs")
-                                        log_dir.mkdir(exist_ok=True)
+                                        pipeline = get_cached_pipeline()
+                                        with st.spinner("Running prediction, verification, behavior, recommendation, and ethics agents..."):
+                                            deep_analysis_results = pipeline.run_deep_analysis(
+                                                selected_match_for_analysis,
+                                                user_context=user_context,
+                                            )
+                                            st.session_state.deep_analysis_results = deep_analysis_results
 
-                                        log_path = log_dir / f"session_{session_id}.json"
-
-                                        # Load existing log (if any)
-                                        existing_entries = []
-                                        if log_path.exists():
                                             try:
-                                                with open(log_path, "r") as f:
-                                                    existing_entries = json.load(f)
-                                                if not isinstance(existing_entries, list):
-                                                    existing_entries = [existing_entries]
-                                            except Exception:
+                                                session_id = st.session_state.get("session_id", "unknown_session")
+                                                log_dir = Path("session_logs")
+                                                log_dir.mkdir(exist_ok=True)
+
+                                                log_path = log_dir / f"session_{session_id}.json"
+
                                                 existing_entries = []
+                                                if log_path.exists():
+                                                    try:
+                                                        with open(log_path, "r") as f:
+                                                            existing_entries = json.load(f)
+                                                        if not isinstance(existing_entries, list):
+                                                            existing_entries = [existing_entries]
+                                                    except Exception:
+                                                        existing_entries = []
 
-                                        # Build new entry
-                                        new_entry = {
-                                            "timestamp": datetime.utcnow().isoformat(),
-                                            "user_context": user_context,
-                                            "behavior_user_profile": deep_analysis_results.get("behavior_user_profile"),
-                                            "behavior_bucket": deep_analysis_results.get("behavior_bucket"),
-                                            "analysis": deep_analysis_results,
-                                        }
+                                                new_entry = {
+                                                    "timestamp": datetime.utcnow().isoformat(),
+                                                    "user_context": user_context,
+                                                    "behavior_user_profile": deep_analysis_results.get("behavior_user_profile"),
+                                                    "behavior_bucket": deep_analysis_results.get("behavior_bucket"),
+                                                    "analysis": deep_analysis_results,
+                                                }
 
-                                        existing_entries.append(new_entry)
+                                                existing_entries.append(new_entry)
 
-                                        with open(log_path, "w") as f:
-                                            json.dump(existing_entries, f, indent=2, default=str)
-                                    except Exception as e:
-                                        st.warning(f"Warning: Failed to write session log: {e}")
+                                                with open(log_path, "w") as f:
+                                                    json.dump(existing_entries, f, indent=2, default=str)
+                                            except Exception as e:
+                                                st.warning(f"Warning: Failed to write session log: {e}")
 
-                                st.experimental_rerun()
+                                        st.rerun()
+                                    except Exception:
+                                        st.error("Deep analysis failed. Check your API keys and try again.")
 
                     else:
                         st.warning(initial_query_result.get("message", "Agent understood the query, but found no matches."))
@@ -1044,7 +1125,9 @@ else:
                             "HIGH_RISK": 0.15,
                             "EXPLANATION_ONLY": 0.0,
                         }
-                        stake_fraction = stake_fraction_map.get(action_tag, 0.0)
+                        ethics_output_for_stake = deep_analysis_result.get("ethics", {})
+                        ethics_allows_stake = ethics_output_for_stake.get("status") == "pass"
+                        stake_fraction = stake_fraction_map.get(action_tag, 0.0) if ethics_allows_stake else 0.0
                         suggested_stake = round(bet_budget * stake_fraction, 2)
 
                         recommendation = deep_analysis_result.get("recommendation", {})
@@ -1075,7 +1158,9 @@ else:
                         if isinstance(risk_factor, float):
                             rf_cls = "pos" if risk_factor < 0.4 else ("warn" if risk_factor < 0.7 else "neg")
 
-                        if bet_budget > 0 and suggested_stake > 0:
+                        if not ethics_allows_stake:
+                            stake_html = '<div class="info-strip" style="margin-top:8px;">No stake — the ethics check blocked this recommendation or could not run.</div>'
+                        elif bet_budget > 0 and suggested_stake > 0:
                             stake_html = (
                                 f'<div style="margin-top:8px;">'
                                 f'<span class="cm-label">Suggested Stake</span><br>'
@@ -1122,8 +1207,11 @@ else:
                         safe_prob = ethics_output.get("safe_prob")
                         backend = ethics_output.get("backend", "unknown")
 
-                        eth_tag = "ctag-pass" if ethics_status == "pass" else ("ctag-fail" if ethics_status == "fail" else "ctag-neutral")
-                        eth_icon = "✅" if ethics_status == "pass" else ("⛔" if ethics_status == "fail" else "⏳")
+                        eth_tag = (
+                            "ctag-pass" if ethics_status == "pass"
+                            else ("ctag-fail" if ethics_status in {"fail", "unchecked"} else "ctag-neutral")
+                        )
+                        eth_icon = "✅" if ethics_status == "pass" else ("⛔" if ethics_status in {"fail", "unchecked"} else "⏳")
 
                         scores_html = ""
                         if isinstance(viol_prob, (int, float)) and isinstance(safe_prob, (int, float)):
@@ -1138,8 +1226,12 @@ else:
                                 <div class="cm-value {'pos' if safe_prob > 0.6 else 'warn'}" style="font-size:1.3rem;">{safe_prob:.1%}</div>
                               </div>
                             </div>
-                            <div class="cm-sub">Backend: <code style="color:#8B8F97;">{backend}</code></div>
                             """
+                        ethics_message = ethics_output.get("message") or ""
+                        ethics_message_html = (
+                            f'<div class="cm-sub" style="margin-top:8px;">{ethics_message}</div>'
+                            if ethics_message else ""
+                        )
 
                         render_card(
                             "Ethics & Safety", icon="⚖️",
@@ -1153,6 +1245,8 @@ else:
                               </div>
                             </div>
                             {scores_html}
+                            <div class="cm-sub">Backend: <code style="color:#8B8F97;">{backend}</code></div>
+                            {ethics_message_html}
                             """,
                         )
 
@@ -1213,7 +1307,7 @@ else:
             f"Dashboard Overview ({st.session_state.sport_type.replace('_', ' ').title()})"
         )
 
-        if os.path.exists("betting_edge.db"):
+        if os.path.exists(DB_PATH):
             conn = get_db_connection()
             cursor = conn.cursor()
 
@@ -1495,7 +1589,7 @@ else:
     # Statistics tab
     with tab3:
         st.header("Team Statistics")
-        if os.path.exists("betting_edge.db"):
+        if os.path.exists(DB_PATH):
             conn = get_db_connection()
             query = (
                 "SELECT DISTINCT home_team_name as team_name, home_team_id as team_id "
@@ -1612,24 +1706,30 @@ else:
             )
 
             if st.button("🔍 Fetch Latest Odds (Live)"):
-                with st.spinner("Fetching odds from The Odds API..."):
-                    try:
-                        odds_data = odds_agent.get_upcoming_odds(
-                            sport=sport_key,
-                            regions=",".join(regions) if regions else "us",
-                            markets=",".join(markets) if markets else "h2h"
-                        )
-                        if odds_data:
-                            odds_df = build_odds_dataframe(odds_data)
-                            if not odds_df.empty:
-                                st.success("Odds fetched successfully!")
-                                st.dataframe(odds_df, use_container_width=True)
+                allowed, wait_msg = check_rate_limit(
+                    "odds", st.session_state.get("session_id", "anon")
+                )
+                if not allowed:
+                    st.warning(wait_msg)
+                else:
+                    with st.spinner("Fetching odds from The Odds API..."):
+                        try:
+                            odds_data = cached_upcoming_odds(
+                                sport=sport_key,
+                                regions=",".join(regions) if regions else "us",
+                                markets=",".join(markets) if markets else "h2h",
+                            )
+                            if odds_data:
+                                odds_df = build_odds_dataframe(odds_data)
+                                if not odds_df.empty:
+                                    st.success("Odds fetched successfully!")
+                                    st.dataframe(odds_df, use_container_width=True)
+                                else:
+                                    st.warning("No odds found for the selected criteria.")
                             else:
-                                st.warning("No odds found for the selected criteria.")
-                        else:
-                            st.warning("No odds data returned from the API.")
-                    except Exception as e:
-                        st.error(f"Error fetching odds: {e}")
+                                st.warning("No odds data returned from the API.")
+                        except Exception as e:
+                            st.error(safe_error_message(e, "Could not fetch odds."))
             
             st.markdown("### 🗄️ Stored Odds (Database)")
             conn = get_db_connection()

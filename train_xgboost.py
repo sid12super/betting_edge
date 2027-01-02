@@ -5,9 +5,8 @@ from sklearn.preprocessing import LabelEncoder
 from sklearn.metrics import accuracy_score, classification_report
 from xgboost import XGBClassifier
 import pickle
-import json
 
-DB_PATH = "betting_edge.db"
+from config import DB_PATH
 
 # ---------------------------------------------------------
 # 1. LOAD MATCHES FROM DB

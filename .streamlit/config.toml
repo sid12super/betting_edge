@@ -1,0 +1,6 @@
+[client]
+# Streamlit 1.29 uses a boolean here. False hides tracebacks from the browser.
+showErrorDetails = false
+
+[browser]
+gatherUsageStats = false
