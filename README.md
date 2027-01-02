@@ -85,7 +85,7 @@ Uses your **Risk Tolerance** slider to classify how you should approach the bet.
 - EXPLANATION_ONLY → $0
 
 ### 5. Final Recommendation (LLM)
-GPT-4o-mini writes a concise summary (≤250 words) combining prediction, edge, and behavior guidance into plain English.
+Claude Haiku writes a concise summary combining prediction, edge, and behavior guidance into plain English. Set `ANTHROPIC_MODEL` to `claude-sonnet-5-6` if you want Sonnet instead.
 
 ### 6. Ethics & Safety Check
 A fine-tuned DistilBERT classifier screens the recommendation text.
@@ -94,6 +94,7 @@ A fine-tuned DistilBERT classifier screens the recommendation text.
 |---|---|
 | **PASS** | Recommendation is safe to display |
 | **FAIL** | Potential responsible-gambling violation detected — bet suggestion is blocked automatically |
+| **UNCHECKED** | Classifier unavailable (for example Git LFS files were not pulled) — bet suggestion is blocked and the UI flags that the text was not safety-checked |
 
 ---
 
@@ -161,19 +162,25 @@ source betenv/bin/activate   # Windows: betenv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-**2. Create a `.env` file**
+**2. Create a `.env` file** (or copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`)
 ```
 API_KEY_FOOTBALL=<football-data.org key>
 API_KEY_CFB=<college football data key>
 API_KEY_BASKETBALL=<college basketball data key>
-OPENAI_API_KEY=<OpenAI key>
+ANTHROPIC_API_KEY=<Anthropic key>
 ODDS_API_KEY=<The Odds API key>
+# Optional. Defaults to Claude Haiku.
+# ANTHROPIC_MODEL=claude-haiku-5-5
 ```
+
+The app reads Streamlit secrets first, then environment variables / `.env`.
 
 **3. Run**
 ```bash
 streamlit run streamlit_app.py
 ```
+
+The app starts even if keys are missing and shows which secrets still need to be set.
 
 ---
 
@@ -196,6 +203,8 @@ betting_edge/
 ├── data_agent.py                     # Fetches & stores match data
 ├── odds_agent.py                     # The Odds API integration
 ├── query_agent.py                    # NLP query parser
+├── llm_client.py                     # Lazy Anthropic Claude client
+├── config.py                         # Secrets, DB path, sport helpers
 ├── utils.py
 ├── streamlit_app.py
 └── requirements.txt
@@ -210,5 +219,37 @@ betting_edge/
 | `API_KEY_FOOTBALL` | [football-data.org](https://www.football-data.org) |
 | `API_KEY_CFB` | [collegefootballdata.com](https://collegefootballdata.com) |
 | `API_KEY_BASKETBALL` | [collegebasketballdata.com](https://collegebasketballdata.com) |
-| `OPENAI_API_KEY` | [platform.openai.com](https://platform.openai.com) |
+| `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com) |
+| `ANTHROPIC_MODEL` | Optional. Defaults to `claude-haiku-5-5`. Use `claude-sonnet-5-6` for Sonnet. |
 | `ODDS_API_KEY` | [the-odds-api.com](https://the-odds-api.com) |
+
+On Streamlit Community Cloud, add the same names under **App settings → Secrets**. The ethics classifier is stored in Git LFS; if those files are missing, the app still starts but fails closed and blocks bet suggestions.
+
+---
+
+## Security
+
+This app is meant to run publicly. Protections in this repo:
+
+- API keys are never shown in the UI. The sidebar only reports Set / Missing.
+- Tracebacks are hidden from the browser via `.streamlit/config.toml` (`client.showErrorDetails = false`).
+- Logged and displayed errors are redacted so keys, bearer tokens, and `apiKey=` URLs are not echoed.
+- Assistant queries are length-capped and wrapped as untrusted data before they reach Claude. Prompts never include API keys or environment dumps.
+- LLM calls, Scan Mode, live odds lookups, and admin data fetches are rate-limited per session, with TTL caching on Odds API responses.
+- Manual Data Tools write to the database and call paid sports APIs, so they stay hidden unless `ADMIN_PASSWORD` is set and entered.
+
+Configure these in Streamlit Cloud **Secrets** (or local `.streamlit/secrets.toml` / `.env`):
+
+| Name | Required | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | Yes, for queries | Claude access |
+| `ANTHROPIC_MODEL` | No | Defaults to `claude-haiku-5-5` |
+| `API_KEY_FOOTBALL` / `API_KEY_CFB` / `API_KEY_BASKETBALL` | Yes, per sport | Match data |
+| `ODDS_API_KEY` | Yes, for odds | The Odds API |
+| `ADMIN_PASSWORD` | Strongly recommended on a public app | Unlocks Manual Data Tools |
+| `MAX_QUERY_CHARS` | No | Default `400` |
+| `SCAN_MATCH_LIMIT` | No | Default `12`, max `20` |
+| `LLM_COOLDOWN_SECONDS` / `LLM_MAX_CALLS_PER_WINDOW` | No | Defaults `8` / `12` |
+| `ODDS_CACHE_TTL_SECONDS` | No | Default `300` |
+
+Rate-limit counters live in the running process. They reduce casual abuse; they are not a substitute for provider-side usage caps. Set spend limits on the Anthropic, Odds API, and sports-data accounts.

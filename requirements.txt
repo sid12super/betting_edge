@@ -16,33 +16,28 @@ xgboost==2.0.3
 torch==2.0.1
 transformers==4.35.2
 tokenizers==0.14.1
+sentencepiece==0.2.3
 
 # ------------------------------
 # LANGCHAIN (STABLE VERSIONS)
-# Matching Pydantic v1 + OpenAI 0.28
+# Matching Pydantic v1. Used for parsers/runnables, not for LLM calls.
 # ------------------------------
 langchain==0.0.300
 langchain-core==0.1.23
 langchain-community==0.0.19
-# langchain-openai REMOVED – incompatible with openai==0.28.1
 
 # ------------------------------
-# OPENAI (LEGACY CLIENT)
-# Used by langchain.chat_models.ChatOpenAI
+# ANTHROPIC (Claude)
+# Direct SDK: langchain 0.0.300 cannot drive current Claude models cleanly.
+# 0.100.x is the last 0.x line and stays compatible with pydantic 1 + anyio 3.
+# anthropic 2.x requires anyio>=4, which conflicts with langchain 0.0.300.
 # ------------------------------
-openai==0.28.1
+anthropic==0.100.0
 
 # ------------------------------
 # VISUALIZATION
 # ------------------------------
 plotly==5.18.0
-matplotlib==3.8.2
-
-# ------------------------------
-# RATE LIMITING & RETRIES
-# ------------------------------
-ratelimit==2.2.1
-tenacity==8.2.3
 
 # ------------------------------
 # Pydantic v1 (REQUIRED)

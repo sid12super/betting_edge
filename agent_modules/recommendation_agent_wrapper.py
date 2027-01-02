@@ -1,20 +1,13 @@
-from langchain_core.prompts import PromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from langchain_community.llms import OpenAI
-import os
 from typing import Dict, Any
+
+from config import sport_has_draw
+from llm_client import complete_text
 
 
 class RecommendationAgentLC:
     def __init__(self):
-        self.llm = OpenAI(
-            api_key=os.getenv("OPENAI_API_KEY"),
-            temperature=0.7,
-            max_tokens=750,
-        )
-
-        # 🔁 RISK-AWARE PROMPT – Adapts bet side based on player risk profile
-        self.prompt = PromptTemplate.from_template("""You are a sports betting analyst. Provide a brief, tailored recommendation (120 words max).
+        # Claude is called lazily so pipeline construction does not require ANTHROPIC_API_KEY.
+        self.prompt_template = """You are a sports betting analyst. Provide a brief, tailored recommendation (120 words max).
 
 MATCH: {home_team_name} vs {away_team_name} ({match_date}, {sport_type})
 Status: {match_status} | {score_line_if_available}
@@ -36,10 +29,7 @@ INSTRUCTIONS:
 4. If edge<0.01 AND confidence=Low, suggest PASS alternative.
 5. End: "Only bet what you can afford to lose."
 
-OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy, (3) risk consideration, (4) responsible reminder.""")
-
-
-        self.chain = self.prompt | self.llm | StrOutputParser()
+OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy, (3) risk consideration, (4) responsible reminder."""
 
     def invoke(self, inputs: Dict[str, Any]) -> Dict[str, str]:
         match_details = inputs.get("match", {})
@@ -47,7 +37,6 @@ OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy
         verification_output = inputs.get("verification_output", {})
         behavior_output = inputs.get("behavior_output", {})
 
-        # --- Match status / score handling (same as before) ---
         fixture_status_info = match_details.get("fixture", {})
         match_status = fixture_status_info.get("status", "N/A")
 
@@ -69,7 +58,6 @@ OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy
         else:
             score_line = "Match not yet started."
 
-        # --- Historical vs future match flag (NEW) ---
         status_lower = (match_status or "").lower()
         is_historical = status_lower in [
             "finished",
@@ -77,26 +65,21 @@ OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy
             "full-time",
             "match finished",
             "completed",
-            "postponed",   # optional; remove if you want postponed to still be "future"
+            "postponed",
         ]
 
-        # --- Behavior action + risk factor extraction (NEW) ---
         behavior_action = "neutral_analysis"
         behavior_risk_factor = 0.5
 
         if isinstance(behavior_output, dict):
-            # Prefer explicit "action" field, fall back to "bucket" if you use that naming
             behavior_action = behavior_output.get("action") or behavior_output.get("bucket") or "neutral_analysis"
             behavior_risk_factor = behavior_output.get("risk_factor", 0.5)
         elif isinstance(behavior_output, str):
             behavior_action = behavior_output
 
-        # --- Handle "--" values for missing odds ---
         raw_edge_val = verification_output.get("raw_value_edge", 0.0)
         raw_edge_numeric = 0.0 if (isinstance(raw_edge_val, str) and raw_edge_val == "--") else float(raw_edge_val or 0.0)
 
-        # --- SMART BET SIDE LOGIC: Risk-aware betting ---
-        # 1. Identify SAFEST bet side (highest probability outcome)
         home_prob = prediction_output.get("home_win_probability", 0.0)
         draw_prob = prediction_output.get("draw_probability", 0.0)
         away_prob = prediction_output.get("away_win_probability", 0.0)
@@ -105,29 +88,18 @@ OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy
         away_team_name = match_details.get("teams", {}).get("away", {}).get("name", "Away")
         sport_type = match_details.get("sport_type", "football")
 
-        # Find safest outcome (highest probability)
-        # NOTE: DRAW/TIE outcome is considered for soccer/football sports
         outcomes_with_prob = [
             (f"{home_team_name}_win", home_prob),
             (f"{away_team_name}_win", away_prob),
         ]
 
-        # Check if sport supports DRAW/TIE (soccer/football)
-        sport_lower = sport_type.lower()
-        has_draw = "football" in sport_lower or "soccer" in sport_lower or sport_type in ["football", "soccer"]
-
-        if has_draw and draw_prob > 0:
+        if sport_has_draw(sport_type) and draw_prob > 0:
             outcomes_with_prob.append(("Draw", draw_prob))
 
         safest_bet_side = max(outcomes_with_prob, key=lambda x: x[1])[0]
         safest_prob = max(outcomes_with_prob, key=lambda x: x[1])[1]
 
-        # 2. Get VALUE bet side (already from verification agent)
         value_bet_side = verification_output.get("recommended_bet_side", "None")
-
-        # 3. Decide which to recommend based on risk profile
-        # LOW/MEDIUM risk (0.0-0.67) → SAFEST
-        # HIGH risk (0.67-1.0) or VALUE_BET action → VALUE
         risk_factor = behavior_risk_factor
 
         if behavior_action in ["SAFE_PICK", "EXPLANATION_ONLY"]:
@@ -137,15 +109,12 @@ OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy
             recommended_bet_side_final = value_bet_side
             recommendation_strategy = "VALUE"
         elif behavior_action == "VALUE_BET" and risk_factor > 0.5:
-            # VALUE_BET with moderate-high risk → go with value
             recommended_bet_side_final = value_bet_side
             recommendation_strategy = "VALUE"
         else:
-            # MEDIUM risk (VALUE_BET with moderate risk) → SAFEST
             recommended_bet_side_final = safest_bet_side
             recommendation_strategy = "SAFE"
 
-        # --- Prompt inputs ---
         prompt_inputs = {
             "home_team_name": home_team_name,
             "away_team_name": away_team_name,
@@ -154,12 +123,10 @@ OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy
             "match_status": match_status,
             "score_line_if_available": score_line,
             "is_historical": is_historical,
-
             "predicted_winner_model": prediction_output.get("predicted_winner_model", "N/A"),
             "home_win_probability": home_prob,
             "draw_probability": draw_prob,
             "away_win_probability": away_prob,
-
             "raw_value_edge": raw_edge_numeric,
             "value_edge_rating": verification_output.get("value_edge", "None"),
             "recommended_bet_side": recommended_bet_side_final,
@@ -167,18 +134,21 @@ OUTPUT: Single paragraph with (1) match setup, (2) bet recommendation + strategy
             "safest_probability": safest_prob,
             "recommendation_strategy": recommendation_strategy,
             "confidence_level": verification_output.get("confidence", "Low"),
-
             "behavior_action": behavior_action,
             "behavior_risk_factor": behavior_risk_factor,
         }
 
-        recommendation_text = self.chain.invoke(prompt_inputs)
+        recommendation_text = complete_text(
+            system="You write concise, responsible sports-betting analysis.",
+            user=self.prompt_template.format(**prompt_inputs),
+            max_tokens=1024,
+            effort="low",
+        )
 
-        # Return both the LLM text AND the risk-aware bet selection logic for display
         return {
             "recommendation_text": recommendation_text,
-            "recommended_bet_side": recommended_bet_side_final,  # Risk-aware bet
-            "recommendation_strategy": recommendation_strategy,   # SAFE or VALUE
-            "safest_bet_side": safest_bet_side,                  # For reference
-            "safest_probability": safest_prob,                   # Confidence in safest
+            "recommended_bet_side": recommended_bet_side_final,
+            "recommendation_strategy": recommendation_strategy,
+            "safest_bet_side": safest_bet_side,
+            "safest_probability": safest_prob,
         }

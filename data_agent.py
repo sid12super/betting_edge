@@ -4,14 +4,16 @@ import requests
 import sqlite3
 from datetime import datetime
 from typing import Dict, List, Optional
-import json
-import os
-from dotenv import load_dotenv
-import logging # Import logging module
-# Import the OddsAgent to fetch real-time odds
+import logging
 from odds_agent import OddsAgent
-
-load_dotenv()
+from config import (
+    DB_PATH,
+    REQUEST_TIMEOUT_SECONDS,
+    get_secret,
+    odds_api_sport_key,
+)
+from team_matching import normalize_team_name
+from security import redact_secrets
 
 # --- FIX: REMOVED THE CIRCULAR IMPORT FROM STREAMLIT_APP ---
 # The lines below caused the circular import.
@@ -26,26 +28,28 @@ class DataAgent:
     """
 
     # --- CRITICAL CHANGE: Accept odds_api_key in __init__ ---
-    def __init__(self, sport_type: str = "football", db_path: str = "betting_edge.db", odds_api_key: Optional[str] = None):
+    def __init__(self, sport_type: str = "football", db_path: str = DB_PATH, odds_api_key: Optional[str] = None):
         # Configure logging
         logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
         self.logger = logging.getLogger(__name__)
 
         # Load API keys
         api_keys = {
-            "football": os.getenv("API_KEY_FOOTBALL"),
-            "college_football": os.getenv("API_KEY_CFB"),
-            "basketball": os.getenv("API_KEY_BASKETBALL")
+            "football": get_secret("API_KEY_FOOTBALL"),
+            "college_football": get_secret("API_KEY_CFB"),
+            "basketball": get_secret("API_KEY_BASKETBALL"),
         }
 
         self.sport_type = sport_type
         self.api_key = api_keys.get(sport_type)
 
         if not self.api_key:
-            self.api_key = os.getenv("API_KEY_FOOTBALL_DATA") # Fallback check
+            self.api_key = get_secret("API_KEY_FOOTBALL_DATA")  # Fallback check
 
         if not self.api_key:
-            raise ValueError(f"API key for {sport_type} not found. Check your .env file or environment variables.")
+            raise ValueError(
+                f"API key for {sport_type} not found. Check Streamlit secrets or your .env file."
+            )
 
         # --- CONFIGURATION ---
         if sport_type == "football":
@@ -131,7 +135,9 @@ class DataAgent:
         params = {'season': season}
 
         try:
-            response = requests.get(url, headers=self.headers, params=params)
+            response = requests.get(
+                url, headers=self.headers, params=params, timeout=REQUEST_TIMEOUT_SECONDS
+            )
             response.raise_for_status()
             data = response.json()
             raw_matches = data.get('matches', [])
@@ -146,16 +152,19 @@ class DataAgent:
                 converted_games.append(converted)
             return converted_games
         except Exception as e:
-            self.logger.error(f"Error fetching from football-data.org: {e}")
+            self.logger.error(f"Error fetching from football-data.org: {redact_secrets(e)}")
             return []
 
     def _fetch_college_data(self, path: str, year: int, week: Optional[int] = None) -> List[Dict]:
         endpoint = f"{self.base_url}{path}"
         params = {'year': year}
         try:
-            response = requests.get(endpoint, headers=self.headers, params=params)
+            response = requests.get(
+                endpoint, headers=self.headers, params=params, timeout=REQUEST_TIMEOUT_SECONDS
+            )
             response.raise_for_status()
-            if 'application/json' not in response.headers.get('Content-Type', ''): return []
+            if "application/json" not in response.headers.get("Content-Type", ""):
+                return []
             data = response.json()
             converted_games = []
             for game in data:
@@ -169,15 +178,20 @@ class DataAgent:
                     converted_games.append(converted_game)
             return converted_games
         except Exception as e:
-            self.logger.error(f"Error fetching college games: {e}")
+            self.logger.error(f"Error fetching college games: {redact_secrets(e)}")
             return []
 
     def store_match(self, match_data: Dict):
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
         cursor = conn.cursor()
         try:
-            f, l, t, g = match_data['fixture'], match_data['league'], match_data['teams'], match_data['goals']
-            cursor.execute('''INSERT OR REPLACE INTO matches (match_id, sport_type, league_id, league_name, season, match_date, home_team_id, home_team_name, away_team_id, away_team_name, home_score, away_score, status, venue, last_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (f['id'], self.sport_type, l['id'], l['name'], l['season'], f['date'], t['home']['id'], t['home']['name'], t['away']['id'], t['away']['name'], g['home'], g['away'], f['status']['long'], f['venue']['name'], datetime.now().isoformat()))
+            fixture, league, teams, goals = (
+                match_data["fixture"],
+                match_data["league"],
+                match_data["teams"],
+                match_data["goals"],
+            )
+            cursor.execute('''INSERT OR REPLACE INTO matches (match_id, sport_type, league_id, league_name, season, match_date, home_team_id, home_team_name, away_team_id, away_team_name, home_score, away_score, status, venue, last_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (fixture['id'], self.sport_type, league['id'], league['name'], league['season'], fixture['date'], teams['home']['id'], teams['home']['name'], teams['away']['id'], teams['away']['name'], goals['home'], goals['away'], fixture['status']['long'], fixture['venue']['name'], datetime.now().isoformat()))
             conn.commit()
         except Exception as e:
             self.logger.error(f"Error storing match: {e}")
@@ -289,49 +303,10 @@ class DataAgent:
             self.logger.info(f"Match ID {match_id} ({home_team} vs {away_team}) is already finished. Skipping odds fetch.")
             return None
 
-        # --- DYNAMIC MAPPING LOGIC (as you provided) ---
-        odds_api_sport_map = {
-            "football": {
-                "Premier League": "soccer_epl",
-                "La Liga": "soccer_spain_la_liga",
-                "Primera Division": "soccer_spain_la_liga",  # Same as La Liga
-                "Serie A": "soccer_italy_serie_a",
-                "Bundesliga": "soccer_germany_bundesliga1",
-                "Ligue 1": "soccer_france_ligue_1",
-                "UEFA Champions League": "soccer_uefa_champs_league",
-                "DEFAULT": "soccer",
-            },
-            "college_football": {
-                "NCAAF": "americanfootball_ncaaf",
-                "DEFAULT": "americanfootball_ncaaf",
-            },
-            "basketball": {
-                "NBA": "basketball_nba",
-                "NCAAB": "basketball_ncaab",
-                "DEFAULT": "basketball_nba",
-            },
-        }
-
-        odds_api_sport = None
-        if sport_type_from_db in odds_api_sport_map:
-            if league_name in odds_api_sport_map[sport_type_from_db]:
-                odds_api_sport = odds_api_sport_map[sport_type_from_db][league_name]
-            else:
-                odds_api_sport = odds_api_sport_map[sport_type_from_db].get("DEFAULT")
-        
+        odds_api_sport = odds_api_sport_key(sport_type_from_db, league_name)
         if not odds_api_sport:
-            self.logger.warning(f"No Odds API sport mapping for internal sport_type: '{sport_type_from_db}' "
-                                f"or league_name: '{league_name}'. Attempting generic fallback.")
-            if "football" in sport_type_from_db:
-                odds_api_sport = "soccer"
-            elif "basketball" in sport_type_from_db:
-                odds_api_sport = "basketball_nba"
-            elif "americanfootball" in sport_type_from_db:
-                odds_api_sport = "americanfootball_ncaaf"
-            else:
-                self.logger.error(f"Unable to determine Odds API sport key for {sport_type_from_db}.")
-                return None
-        # --- END DYNAMIC MAPPING LOGIC ---
+            self.logger.error(f"Unable to determine Odds API sport key for {sport_type_from_db}.")
+            return None
 
         # 3. Fetch odds from the external API
         self.logger.info(f"🔍 DataAgent: Calling OddsAgent for '{home_team} vs {away_team}' "
@@ -358,139 +333,6 @@ class DataAgent:
             return None
 
         # 4. Find the matching event in the API response (ROBUST MATCHING)
-        # Strip common prefixes/suffixes like "FC", "AFC", "United" to improve matching
-        # Manual alias map: DB name fragment → Odds API name fragment (both lowercased, accent-stripped)
-        _TEAM_ALIASES = {
-            # UCL / international
-            "sporting clube de portugal": "sporting lisbon",
-            "sporting cp": "sporting lisbon",
-            "club atletico de madrid": "atletico madrid",
-            "atletico de madrid": "atletico madrid",
-            "fc internazionale milano": "inter milan",
-            "inter milano": "inter milan",
-            "internazionale": "inter milan",
-            "borussia dortmund": "dortmund",
-            "rb leipzig": "leipzig",
-            "rasenballsport leipzig": "leipzig",
-            "arsenal fc": "arsenal",
-            "chelsea fc": "chelsea",
-            "manchester city fc": "manchester city",
-            "manchester united fc": "manchester united",
-            "liverpool fc": "liverpool",
-            "tottenham hotspur fc": "tottenham hotspur",
-            "aston villa fc": "aston villa",
-            "newcastle united fc": "newcastle united",
-            "west ham united fc": "west ham",
-            "wolverhampton wanderers fc": "wolves",
-            "wolverhampton wanderers": "wolves",
-            "nottingham forest fc": "nottingham forest",
-            "brighton & hove albion fc": "brighton",
-            "brighton and hove albion": "brighton",
-            "brentford fc": "brentford",
-            "fulham fc": "fulham",
-            "crystal palace fc": "crystal palace",
-            "everton fc": "everton",
-            "ipswich town fc": "ipswich",
-            "leicester city fc": "leicester",
-            "southampton fc": "southampton",
-            "paris saint-germain fc": "paris saint-germain",
-            "paris saint germain": "paris saint-germain",
-            "olympique de marseille": "marseille",
-            "olympique lyonnais": "lyon",
-            "stade rennais fc": "rennes",
-            "rc lens": "lens",
-            "ogc nice": "nice",
-            "as monaco fc": "monaco",
-            "fc girondins de bordeaux": "bordeaux",
-            "fc nantes": "nantes",
-            "fc lorient": "lorient",
-            "fc metz": "metz",
-            "stade brestois 29": "brest",
-            "bayer 04 leverkusen": "bayer leverkusen",
-            "bayer leverkusen": "leverkusen",
-            "fc bayern munchen": "bayern munich",
-            "fc bayern münchen": "bayern munich",
-            "vfb stuttgart": "stuttgart",
-            "eintracht frankfurt": "frankfurt",
-            "sc freiburg": "freiburg",
-            "1. fc union berlin": "union berlin",
-            "1. fsv mainz 05": "mainz",
-            "tsg 1899 hoffenheim": "hoffenheim",
-            "sv werder bremen": "werder bremen",
-            "vfl wolfsburg": "wolfsburg",
-            "vfl bochum 1848": "bochum",
-            "fc augsburg": "augsburg",
-            "1. fc heidenheim 1846": "heidenheim",
-            "fc st. pauli 1910": "st. pauli",
-            "ac milan": "milan",
-            "as roma": "roma",
-            "ssc napoli": "napoli",
-            "juventus fc": "juventus",
-            "acf fiorentina": "fiorentina",
-            "s.s. lazio": "lazio",
-            "ss lazio": "lazio",
-            "atalanta bc": "atalanta",
-            "torino fc": "torino",
-            "udinese calcio": "udinese",
-            "us sassuolo calcio": "sassuolo",
-            "fc empoli": "empoli",
-            "hellas verona fc": "verona",
-            "cagliari calcio": "cagliari",
-            "bologna fc 1909": "bologna",
-            "real madrid cf": "real madrid",
-            "fc barcelona": "barcelona",
-            "sevilla fc": "sevilla",
-            "villarreal cf": "villarreal",
-            "real betis balompie": "real betis",
-            "real betis balompié": "real betis",
-            "athletic club": "athletic bilbao",
-            "real sociedad de futbol": "real sociedad",
-            "deportivo alaves": "alaves",
-            "getafe cf": "getafe",
-            "rayo vallecano de madrid": "rayo vallecano",
-            "ud las palmas": "las palmas",
-            "cd leganes": "leganes",
-            "real valladolid cf": "valladolid",
-            "girona fc": "girona",
-            "osasuna": "osasuna",
-            "cd espanyol de barcelona": "espanyol",
-        }
-
-        def normalize_team_name(name):
-            """Remove common prefixes/suffixes and extra words for better matching."""
-            import unicodedata
-
-            if not name:
-                return ""
-            name = str(name).lower().strip()
-            # Remove accents (é -> e, á -> a, etc.)
-            name = ''.join(c for c in unicodedata.normalize('NFD', name) if unicodedata.category(c) != 'Mn')
-            # Normalize ampersands and "and"
-            name = name.replace(' & ', ' and ')
-
-            # Apply manual alias map before further stripping
-            if name in _TEAM_ALIASES:
-                return _TEAM_ALIASES[name]
-
-            # Remove common club prefixes (but keep meaningful parts like "real", "athletic")
-            prefixes = ['afc ', 'fc ', 'club ', 'ca ']
-            for prefix in prefixes:
-                if name.startswith(prefix):
-                    name = name[len(prefix):].strip()
-            # Remove "de futbol" and similar Spanish phrases
-            name = name.replace(' de futbol', '').replace(' de futbol', '')
-            # Remove common club suffixes (keep the city identifier like "de madrid", "de bilbao")
-            suffixes = [' fc', ' afc', ' cf', ' ud', ' united', ' city', ' albion']
-            for suffix in suffixes:
-                if name.endswith(suffix):
-                    name = name[:-len(suffix)].strip()
-
-            # Re-check alias map after stripping (catches "fc barcelona" → "barcelona" → alias)
-            if name in _TEAM_ALIASES:
-                return _TEAM_ALIASES[name]
-
-            return name
-
         target_match_odds = None
         home_normalized = normalize_team_name(home_team)
         away_normalized = normalize_team_name(away_team)
@@ -523,7 +365,7 @@ class DataAgent:
             self.logger.warning(f"❌ DataAgent: Could not find odds for '{home_team} vs {away_team}' in API response.")
             self.logger.info(f"   League: {league_name} | Sport Key: {odds_api_sport}")
             self.logger.info(f"   API returned {len(odds_data_from_api)} matches but none matched the team names.")
-            self.logger.info(f"   This match may not have live odds available from The Odds API yet.")
+            self.logger.info("   This match may not have live odds available from The Odds API yet.")
             return None
 
         # 5. Extract H2H odds and store them
@@ -586,27 +428,6 @@ class DataAgent:
         self.logger.warning(f"Could not find complete H2H odds for '{home_team} vs {away_team}' from any bookmaker "
                             f"in the API response for sport key '{odds_api_sport}'.")
         return None
-
-    # --- PLACEHOLDERS (Cleaned up) ---
-    def fetch_stats(self, match_id: int):
-        # This function might eventually fetch live stats if you add another API agent for it
-        self.logger.info(f"Fetching stats for match ID {match_id} (placeholder).")
-        return None
-    
-    def store_odds(self, match_id, data):
-        # This function is now implicitly handled within fetch_odds if new odds are retrieved
-        self.logger.debug(f"Called store_odds for match_id {match_id}, but handled internally by fetch_odds.")
-        pass
-    
-    def store_stats(self, match_id, data):
-        self.logger.info(f"Storing stats for match ID {match_id} (placeholder).")
-        pass
-    
-    def refresh_data_for_match(self, match_id):
-        self.logger.info(f"Refreshing data for match ID {match_id} (placeholder).")
-        # In a real scenario, this would trigger fetch_matches, fetch_stats, fetch_odds
-        # and store them.
-        pass
 
     def get_recent_matches(self, team_id: int, limit: int = 5) -> List[Dict]:
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
