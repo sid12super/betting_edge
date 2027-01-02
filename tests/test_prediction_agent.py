@@ -37,9 +37,11 @@ class FakePredictor:
 
     def features_for_match(self, match_details):
         del match_details
-        row = [0.0] * 17
-        row[14] = self.games_home
-        row[15] = self.games_away
+        from training.constants import FEATURE_COLUMNS
+
+        row = [0.0] * len(FEATURE_COLUMNS)
+        row[FEATURE_COLUMNS.index("games_home")] = self.games_home
+        row[FEATURE_COLUMNS.index("games_away")] = self.games_away
         return [row]
 
 
@@ -76,6 +78,17 @@ def test_prediction_agent_flags_insufficient_history_for_cold_start():
     result = PredictionAgent(predictor=predictor).predict(MATCH)
     assert result.status == INSUFFICIENT_HISTORY
     assert result.home_win_probability == 0.51
+
+
+def test_prediction_agent_fails_closed_when_history_features_error():
+    class BrokenPredictor(FakePredictor):
+        def features_for_match(self, match_details):
+            del match_details
+            raise RuntimeError("feature store unavailable")
+
+    result = PredictionAgent(predictor=BrokenPredictor()).predict(MATCH)
+    assert result.status == INSUFFICIENT_HISTORY
+    assert result.message
 
 
 def test_prediction_agent_passes_through_backend_insufficient_history():

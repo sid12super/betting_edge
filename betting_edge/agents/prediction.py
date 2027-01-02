@@ -14,8 +14,10 @@ from betting_edge.agents.schemas import PredictionResult
 from betting_edge.config import DB_PATH, sport_has_draw
 
 INSUFFICIENT_HISTORY = "insufficient_history"
-GAMES_HOME_INDEX = 14
-GAMES_AWAY_INDEX = 15
+INSUFFICIENT_HISTORY_MESSAGE = (
+    "Not enough finished matches before kickoff to rate both teams. "
+    "Treat this as low confidence and do not use it as a value bet."
+)
 
 
 def _winner_name(match_details: Dict[str, Any], home: float, away: float, draw: float) -> str:
@@ -28,17 +30,26 @@ def _winner_name(match_details: Dict[str, Any], home: float, away: float, draw: 
 
 def _history_status(predictor: Any, match_details: Dict[str, Any]) -> Optional[str]:
     """Flag cold-start rows when either side has no finished-match history."""
+    has_history = getattr(predictor, "has_sufficient_history", None)
+    if callable(has_history):
+        try:
+            return None if has_history(match_details) else INSUFFICIENT_HISTORY
+        except Exception:
+            return INSUFFICIENT_HISTORY
+
     features_fn = getattr(predictor, "features_for_match", None)
     if not callable(features_fn):
         return None
     try:
+        from training.constants import FEATURE_COLUMNS
+
         features = features_fn(match_details)
         row = features[0]
-        games_home = float(row[GAMES_HOME_INDEX])
-        games_away = float(row[GAMES_AWAY_INDEX])
+        games_home = float(row[FEATURE_COLUMNS.index("games_home")])
+        games_away = float(row[FEATURE_COLUMNS.index("games_away")])
     except Exception:
-        return None
-    if games_home <= 0 or games_away <= 0:
+        return INSUFFICIENT_HISTORY
+    if games_home < 1 or games_away < 1:
         return INSUFFICIENT_HISTORY
     return None
 
@@ -86,6 +97,9 @@ class PredictionAgent:
             history_status = _history_status(predictor, match_details)
         if status == "ok" and history_status:
             status = history_status
+        message = raw.get("message")
+        if status == INSUFFICIENT_HISTORY and not message:
+            message = INSUFFICIENT_HISTORY_MESSAGE
         return PredictionResult(
             status=status,
             predicted_winner_model=raw.get("predicted_winner_model"),
@@ -93,7 +107,7 @@ class PredictionAgent:
             away_win_probability=float(raw.get("away_win_probability") or 0.0),
             draw_probability=float(raw.get("draw_probability") or 0.0),
             raw_probabilities=list(raw.get("raw_probabilities") or []),
-            message=raw.get("message"),
+            message=message,
         )
 
     def _from_predictor(self, match_details: Dict[str, Any]) -> PredictionResult:
@@ -127,6 +141,9 @@ class PredictionAgent:
             status = INSUFFICIENT_HISTORY
 
         raw = [home_win_prob, away_win_prob, draw_prob]
+        message = probabilities.get("message")
+        if status == INSUFFICIENT_HISTORY and not message:
+            message = INSUFFICIENT_HISTORY_MESSAGE
         return PredictionResult(
             status=status,
             predicted_winner_model=_winner_name(match_details, home_win_prob, away_win_prob, draw_prob),
@@ -134,7 +151,7 @@ class PredictionAgent:
             away_win_probability=away_win_prob,
             draw_probability=draw_prob,
             raw_probabilities=raw,
-            message=probabilities.get("message"),
+            message=message,
         )
 
     def invoke(self, match_details: Dict[str, Any]) -> Dict[str, Any]:

@@ -133,8 +133,14 @@ class RecommendationAgent:
 
         value_bet_side = verification_output.get("recommended_bet_side", "None")
         risk_factor = behavior_risk_factor
+        prediction_status = prediction_output.get("status")
 
-        if behavior_action in ["SAFE_PICK", "EXPLANATION_ONLY"]:
+        if prediction_status in {"insufficient_history", "error"}:
+            recommended_bet_side_final = "None"
+            recommendation_strategy = "EXPLANATION_ONLY"
+            safest_bet_side = "EXPLANATION_ONLY"
+            safest_prob = 0.0
+        elif behavior_action in ["SAFE_PICK", "EXPLANATION_ONLY"]:
             recommended_bet_side_final = safest_bet_side
             recommendation_strategy = "SAFE"
         elif behavior_action == "HIGH_RISK" or risk_factor > 0.67:

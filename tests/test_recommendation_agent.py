@@ -56,3 +56,19 @@ def test_recommendation_ignores_draw_for_college_football():
     result = agent.invoke(payload)
     assert result["safest_bet_side"] == "Alabama_win"
     assert result["recommended_bet_side"] == "Alabama_win"
+
+
+def test_recommendation_does_not_bet_on_insufficient_history():
+    agent = RecommendationAgent(
+        complete_fn=lambda **kwargs: "Analysis only. Only bet what you can afford to lose."
+    )
+    payload = _inputs("basketball")
+    payload["prediction_output"]["status"] = "insufficient_history"
+    payload["prediction_output"]["home_win_probability"] = 0.90
+    payload["prediction_output"]["away_win_probability"] = 0.10
+    payload["prediction_output"]["draw_probability"] = 0.0
+    result = agent.invoke(payload)
+    assert result["recommended_bet_side"] == "None"
+    assert result["safest_bet_side"] == "EXPLANATION_ONLY"
+    assert result["recommendation_strategy"] == "EXPLANATION_ONLY"
+    assert result["safest_probability"] == 0.0
