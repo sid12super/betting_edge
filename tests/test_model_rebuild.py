@@ -188,8 +188,17 @@ def test_resolve_market_odds_ignores_stale_rows(tmp_path):
     assert resolved is None
 
 
-def test_per_sport_outcome_shapes_and_no_college_draw():
-    agent = PredictionAgentLC()
+def _sample_db(tmp_path):
+    from training.sample_data import load_sample_database
+
+    db_path = tmp_path / "history.db"
+    load_sample_database(str(db_path))
+    return str(db_path)
+
+
+def test_per_sport_outcome_shapes_and_no_college_draw(tmp_path):
+    db_path = _sample_db(tmp_path)
+    agent = PredictionAgentLC(db_path=db_path)
     if not agent.predictor.ready:
         pytest.skip("Trained per-sport models are not available")
 
@@ -210,7 +219,7 @@ def test_per_sport_outcome_shapes_and_no_college_draw():
     basketball = agent.invoke(
         {
             "sport_type": "basketball",
-            "fixture": {"id": 3, "date": "2026-01-15"},
+            "fixture": {"id": 3, "date": "2026-03-01"},
             "teams": {"home": {"name": "Duke Blue Devils"}, "away": {"name": "North Carolina Tar Heels"}},
         }
     )
@@ -235,6 +244,134 @@ def test_per_sport_outcome_shapes_and_no_college_draw():
     assert basketball["draw_probability"] == 0.0
     assert college["predicted_winner_model"] != "Draw"
     assert basketball["predicted_winner_model"] != "Draw"
+
+
+def test_real_teams_with_history_do_not_get_unknown_team_prior(tmp_path):
+    db_path = _sample_db(tmp_path)
+    agent = PredictionAgentLC(db_path=db_path)
+    if not agent.predictor.ready:
+        pytest.skip("Trained per-sport models are not available")
+
+    known = agent.invoke(
+        {
+            "sport_type": "football",
+            "fixture": {"id": 900001, "date": "2026-12-30"},
+            "teams": {"home": {"name": "Arsenal"}, "away": {"name": "Chelsea"}},
+        }
+    )
+    unknown = agent.invoke(
+        {
+            "sport_type": "football",
+            "fixture": {"id": 900002, "date": "2026-12-30"},
+            "teams": {"home": {"name": "Unknown Athletic"}, "away": {"name": "Nobody United"}},
+        }
+    )
+    cold = PredictionAgentLC(db_path=str(tmp_path / "missing.db")).invoke(
+        {
+            "sport_type": "football",
+            "fixture": {"id": 900003, "date": "2026-12-30"},
+            "teams": {"home": {"name": "Arsenal"}, "away": {"name": "Chelsea"}},
+        }
+    )
+
+    assert known["status"] == "ok"
+    assert unknown["status"] == "insufficient_history"
+    assert cold["status"] == "insufficient_history"
+    known_probs = (
+        known["home_win_probability"],
+        known["draw_probability"],
+        known["away_win_probability"],
+    )
+    unknown_probs = (
+        unknown["home_win_probability"],
+        unknown["draw_probability"],
+        unknown["away_win_probability"],
+    )
+    assert known_probs != unknown_probs
+
+
+def test_insufficient_history_is_not_treated_as_a_value_bet():
+    from agent_modules.verification_agent_wrapper import VerificationAgentLC
+
+    agent = VerificationAgentLC.__new__(VerificationAgentLC)
+    agent.data_agent = object()
+    result = agent.invoke(
+        {
+            "match": {
+                "sport_type": "basketball",
+                "fixture": {"id": 1, "status": "SCHEDULED"},
+                "teams": {"home": {"name": "Duke"}, "away": {"name": "UNC"}},
+            },
+            "prediction": {
+                "status": "insufficient_history",
+                "home_win_probability": 0.90,
+                "away_win_probability": 0.10,
+                "draw_probability": 0.0,
+                "message": "Not enough finished matches before kickoff to rate both teams.",
+            },
+        }
+    )
+    assert result["confidence"] == "Low"
+    assert result["value_edge"] == "Low"
+    assert result["recommended_bet_side"] == "None"
+    assert result["raw_value_edge"] == 0.0
+
+
+def test_history_cache_refreshes_after_database_is_filled(tmp_path):
+    from training.predict import SportPredictor
+
+    db_path = tmp_path / "live.db"
+    predictor = SportPredictor(db_path=str(db_path))
+    match = {
+        "sport_type": "football",
+        "fixture": {"id": 900010, "date": "2026-12-30"},
+        "teams": {"home": {"name": "Arsenal"}, "away": {"name": "Chelsea"}},
+    }
+    assert predictor.has_sufficient_history(match) is False
+    from training.sample_data import load_sample_database
+
+    load_sample_database(str(db_path))
+    assert predictor.has_sufficient_history(match) is True
+
+
+def test_recommendation_does_not_bet_on_insufficient_history(monkeypatch):
+    from agent_modules.recommendation_agent_wrapper import RecommendationAgentLC
+
+    monkeypatch.setattr(
+        "agent_modules.recommendation_agent_wrapper.complete_text",
+        lambda system, user, max_tokens=1024, effort="low": "Analysis only. Only bet what you can afford to lose.",
+    )
+    result = RecommendationAgentLC().invoke(
+        {
+            "match": {
+                "sport_type": "basketball",
+                "fixture": {"date": "2026-03-01", "status": "scheduled"},
+                "teams": {"home": {"name": "Duke"}, "away": {"name": "UNC"}},
+                "goals": {"home": None, "away": None},
+            },
+            "prediction_output": {
+                "status": "insufficient_history",
+                "predicted_winner_model": "Duke",
+                "home_win_probability": 0.90,
+                "draw_probability": 0.0,
+                "away_win_probability": 0.10,
+            },
+            "verification_output": {
+                "raw_value_edge": 0.0,
+                "value_edge": "Low",
+                "confidence": "Low",
+                "recommended_bet_side": "None",
+            },
+            "behavior_output": {"action": "SAFE_PICK", "risk_factor": 0.2},
+        }
+    )
+    assert result["recommended_bet_side"] == "None"
+    assert result["safest_bet_side"] == "EXPLANATION_ONLY"
+
+
+def test_college_football_calibrator_is_not_loaded():
+    agent = PredictionAgentLC()
+    assert "college_football" not in agent.predictor.calibrators
 
 
 def test_soccer_alias_keys_match_app_and_sample_names():

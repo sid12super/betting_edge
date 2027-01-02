@@ -222,6 +222,10 @@ def train_all(
             results[sport] = {"sport_type": sport, "n_matches": int(len(matches))}
 
         model, calibrator, feature_df, calib_info = train_final_model(matches, sport)
+        walk_forward = (results.get(sport) or {}).get("calibration") or {}
+        if eval_enabled and walk_forward.get("used_in_production") is False:
+            calibrator = None
+            calib_info = {"method": None, "used": False}
         out_path = model_path_for_sport(sport)
         model.save_model(str(out_path))
         if calibrator is not None:

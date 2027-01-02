@@ -2,18 +2,18 @@
 
 import numpy as np
 
-from betting_edge.config import sport_has_draw
+from betting_edge.config import DB_PATH, sport_has_draw
 from training.constants import normalize_sport
 from training.predict import SportPredictor
 
 
 class PredictionAgentLC:  # Renamed for consistency, but acts as the wrapper for XGBoost
-    def __init__(self, model_path="xgb_model.json", mappings_path="team_mappings.pkl"):
+    def __init__(self, model_path="xgb_model.json", mappings_path="team_mappings.pkl", db_path=None):
         # model_path / mappings_path are kept for call-site compatibility.
         # Inference now loads per-sport models from models/.
         self.model_path = model_path
         self.mappings_path = mappings_path
-        self.predictor = SportPredictor()
+        self.predictor = SportPredictor(db_path=db_path or DB_PATH)
         self.target_names = ["home_win", "draw", "away_win"]
 
     def invoke(self, match_details: dict) -> dict:
@@ -32,6 +32,7 @@ class PredictionAgentLC:  # Renamed for consistency, but acts as the wrapper for
 
         try:
             probabilities = self.predictor.predict_proba(match_details)
+            has_history = self.predictor.has_sufficient_history(match_details)
         except Exception as exc:
             return {"status": "error", "message": f"Prediction failed: {exc}"}
 
@@ -55,11 +56,17 @@ class PredictionAgentLC:  # Renamed for consistency, but acts as the wrapper for
         else:
             predicted_winner_name = "Draw"
 
-        return {
-            "status": "ok",
+        payload = {
+            "status": "ok" if has_history else "insufficient_history",
             "predicted_winner_model": predicted_winner_name,
             "home_win_probability": home_win_prob,
             "away_win_probability": away_win_prob,
             "draw_probability": draw_prob,
             "raw_probabilities": raw,
         }
+        if not has_history:
+            payload["message"] = (
+                "Not enough finished matches before kickoff to rate both teams. "
+                "Treat this as low confidence and do not use it as a value bet."
+            )
+        return payload

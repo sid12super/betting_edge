@@ -17,6 +17,7 @@ from training.constants import (
 )
 from training.evaluate import n_classes_for_sport, predict_proba_aligned
 from training.features import FeatureStore, replay_until
+from betting_edge.config import DB_PATH
 from training.schema import load_matches
 
 
@@ -31,7 +32,7 @@ class SportPredictor:
         calibrator_path: Optional[str] = None,
     ):
         self.model_dir = Path(model_dir)
-        self.db_path = db_path
+        self.db_path = db_path if db_path is not None else DB_PATH
         self.meta_path = Path(meta_path) if meta_path else self.model_dir / "predictor_meta.json"
         self.calibrator_path = (
             Path(calibrator_path) if calibrator_path else self.model_dir / "calibrators.pkl"
@@ -40,6 +41,7 @@ class SportPredictor:
         self.calibrators: Dict[str, Any] = {}
         self.meta: Dict[str, Any] = {}
         self._history_cache: Dict[str, Any] = {}
+        self._history_fingerprint = None
         self._load()
 
     def _load(self) -> None:
@@ -47,7 +49,17 @@ class SportPredictor:
             self.meta = json.loads(self.meta_path.read_text())
         if self.calibrator_path.is_file():
             with open(self.calibrator_path, "rb") as handle:
-                self.calibrators = pickle.load(handle)
+                loaded = pickle.load(handle) or {}
+            # Honor walk-forward: only keep a sport calibrator when meta says it helped.
+            kept = {}
+            sports_meta = (self.meta or {}).get("sports") or {}
+            for sport, calibrator in loaded.items():
+                sport_meta = sports_meta.get(sport) or {}
+                calibration = sport_meta.get("calibration") or {}
+                if calibration.get("used") is False:
+                    continue
+                kept[sport] = calibrator
+            self.calibrators = kept
         for sport in ("football", "college_football", "basketball"):
             path = self.model_dir / f"{sport}_xgb.json"
             if not path.is_file():
@@ -60,7 +72,20 @@ class SportPredictor:
     def ready(self) -> bool:
         return bool(self.models)
 
+    def _db_fingerprint(self):
+        if not self.db_path:
+            return None
+        path = Path(self.db_path)
+        if not path.is_file():
+            return None
+        stat = path.stat()
+        return (stat.st_mtime_ns, stat.st_size)
+
     def _history(self, sport_type: str):
+        fingerprint = self._db_fingerprint()
+        if fingerprint != self._history_fingerprint:
+            self._history_cache = {}
+            self._history_fingerprint = fingerprint
         if sport_type in self._history_cache:
             return self._history_cache[sport_type]
         if not self.db_path:
@@ -70,7 +95,7 @@ class SportPredictor:
         self._history_cache[sport_type] = matches
         return matches
 
-    def features_for_match(self, match_details: dict) -> np.ndarray:
+    def _feature_dict(self, match_details: dict) -> Dict[str, float]:
         sport = normalize_sport(match_details.get("sport_type"))
         home = match_details.get("teams", {}).get("home", {}).get("name", "")
         away = match_details.get("teams", {}).get("away", {}).get("name", "")
@@ -86,8 +111,15 @@ class SportPredictor:
                 before_date=match_date,
                 exclude_match_id=match_id,
             )
-        features = store.features_for_match(home, away, match_date)
+        return store.features_for_match(home, away, match_date)
+
+    def features_for_match(self, match_details: dict) -> np.ndarray:
+        features = self._feature_dict(match_details)
         return np.array([[features[col] for col in FEATURE_COLUMNS]], dtype=float)
+
+    def has_sufficient_history(self, match_details: dict) -> bool:
+        features = self._feature_dict(match_details)
+        return features.get("games_home", 0) >= 1 and features.get("games_away", 0) >= 1
 
     def predict_proba(self, match_details: dict) -> Dict[str, float]:
         sport = normalize_sport(match_details.get("sport_type") or "football")
