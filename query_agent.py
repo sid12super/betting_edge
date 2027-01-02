@@ -1,5 +1,9 @@
 # /query_agent.py — Enhanced NLP query parsing
 #
+# Compatibility module: team/league matching now lives in
+# betting_edge.data.team_names. The W2 agents session will move parse_user_query
+# into betting_edge.agents.
+#
 # Improvements over v1:
 #   • Pre-loads team/league vocab from DB at module init (no API round-trip)
 #   • Injects vocab into LLM prompt so Claude can pick canonical names
@@ -9,182 +13,27 @@
 #   • league name output = real DB league names, not opaque codes
 #   • season left as None when user doesn't mention time (not defaulted to current year)
 
-import re
-import difflib
-import sqlite3
 import datetime
-from typing import Optional, Literal
+import re
+from typing import Literal, Optional
 
 from langchain_core.pydantic_v1 import BaseModel, Field
 
-from config import DB_PATH
+from betting_edge.data.team_names import (
+    LEAGUE_VOCAB,
+    TEAM_VOCAB,
+    fuzzy_match_league,
+    fuzzy_match_team,
+)
 from llm_client import parse_query_with_claude
 from security import sanitize_user_query, wrap_untrusted_query
 
 # ── Config ────────────────────────────────────────────────────────────────────
 current_year = datetime.datetime.now().year
 
-# ── Vocab: load canonical names from DB once at import time ──────────────────
-def _load_vocab():
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        c = conn.cursor()
-        c.execute(
-            "SELECT DISTINCT home_team_name FROM matches WHERE home_team_name IS NOT NULL "
-            "UNION "
-            "SELECT DISTINCT away_team_name FROM matches WHERE away_team_name IS NOT NULL"
-        )
-        teams = sorted({r[0] for r in c.fetchall()})
-        c.execute("SELECT DISTINCT league_name FROM matches WHERE league_name IS NOT NULL")
-        leagues = sorted({r[0] for r in c.fetchall()})
-        conn.close()
-        return teams, leagues
-    except Exception:
-        return [], []
-
-TEAM_VOCAB, LEAGUE_VOCAB = _load_vocab()
-
-# ── Fuzzy matching ────────────────────────────────────────────────────────────
-# Common aliases that difflib alone won't resolve
-_TEAM_ALIASES = {
-    "man city": "Manchester City FC",
-    "man utd": "Manchester United FC",
-    "man united": "Manchester United FC",
-    "arsenal": "Arsenal FC",
-    "liverpool": "Liverpool FC",
-    "chelsea": "Chelsea FC",
-    "spurs": "Tottenham Hotspur FC",
-    "tottenham": "Tottenham Hotspur FC",
-    "barca": "FC Barcelona",
-    "barcelona": "FC Barcelona",
-    "real madrid": "Real Madrid CF",
-    "atletico": "Club Atlético de Madrid",
-    "atletico madrid": "Club Atlético de Madrid",
-    "psg": "Paris Saint-Germain FC",
-    "paris sg": "Paris Saint-Germain FC",
-    "paris saint germain": "Paris Saint-Germain FC",
-    "juventus": "Juventus FC",
-    "inter milan": "FC Internazionale Milano",
-    "inter": "FC Internazionale Milano",
-    "ac milan": "AC Milan",
-    "milan": "AC Milan",
-    "ajax": "AFC Ajax",
-    "porto": "FC Porto",
-    "benfica": "SL Benfica",
-    "celtic": "Celtic FC",
-    "rangers": "Rangers FC",
-    "dortmund": "Borussia Dortmund",
-    "bvb": "Borussia Dortmund",
-    "leverkusen": "Bayer 04 Leverkusen",
-    "bayern": "FC Bayern München",
-    "munich": "FC Bayern München",
-    "frankfurt": "Eintracht Frankfurt",
-    "napoli": "SSC Napoli",
-    "roma": "AS Roma",
-    "lazio": "SS Lazio",
-    "sevilla": "Sevilla FC",
-    "villarreal": "Villarreal CF",
-    "valencia": "Valencia CF",
-    "athletic bilbao": "Athletic Club",
-    "bilbao": "Athletic Club",
-    "osasuna": "CA Osasuna",
-    "alaves": "Deportivo Alavés",
-    "girona": "Girona FC",
-    "brighton": "Brighton & Hove Albion FC",
-    "newcastle": "Newcastle United FC",
-    "aston villa": "Aston Villa FC",
-    "west ham": "West Ham United FC",
-    "brentford": "Brentford FC",
-    "fulham": "Fulham FC",
-    "everton": "Everton FC",
-    "wolves": "Wolverhampton Wanderers FC",
-    "wolverhampton": "Wolverhampton Wanderers FC",
-    "crystal palace": "Crystal Palace FC",
-    "nottingham forest": "Nottingham Forest FC",
-    "forest": "Nottingham Forest FC",
-    "bournemouth": "AFC Bournemouth",
-    "burnley": "Burnley FC",
-    "leeds": "Leeds United FC",
-    "club brugge": "Club Brugge KV",
-    "brugge": "Club Brugge KV",
-    "monaco": "AS Monaco FC",
-    "galatasaray": "Galatasaray SK",
-    "copenhagen": "FC København",
-    "bodo glimt": "FK Bodø/Glimt",
-}
-
-_LEAGUE_ALIASES = {
-    "pl": "Premier League",
-    "epl": "Premier League",
-    "premier league": "Premier League",
-    "la liga": "Primera Division",
-    "primera division": "Primera Division",
-    "pd": "Primera Division",
-    "sa": "Serie A",
-    "serie a": "Serie A",
-    "bundesliga": "Bundesliga",
-    "bl1": "Bundesliga",
-    "ligue 1": "Ligue 1",
-    "fl1": "Ligue 1",
-    "champions league": "UEFA Champions League",
-    "ucl": "UEFA Champions League",
-    "cl": "UEFA Champions League",
-    "uefa champions league": "UEFA Champions League",
-}
-
-
-def fuzzy_match_team(raw: str, cutoff: float = 0.55) -> Optional[str]:
-    """Map a raw team string to the best canonical DB team name."""
-    if not raw:
-        return raw
-    key = raw.lower().strip()
-
-    # 1. Alias lookup (instant, handles the most common cases)
-    if key in _TEAM_ALIASES:
-        return _TEAM_ALIASES[key]
-
-    # 2. Exact substring match against DB vocab (e.g. "Bayern" ⊂ "FC Bayern München")
-    for name in TEAM_VOCAB:
-        if key in name.lower() or name.lower() in key:
-            return name
-
-    # 3. difflib fuzzy match as last resort
-    if TEAM_VOCAB:
-        vocab_lower = [t.lower() for t in TEAM_VOCAB]
-        matches = difflib.get_close_matches(key, vocab_lower, n=1, cutoff=cutoff)
-        if matches:
-            return TEAM_VOCAB[vocab_lower.index(matches[0])]
-
-    return raw  # return original if truly unrecognised
-
-
-def fuzzy_match_league(raw: str) -> Optional[str]:
-    """Map a raw league string to the best canonical DB league name."""
-    if not raw:
-        return raw
-    key = raw.lower().strip()
-
-    # 1. Alias lookup
-    if key in _LEAGUE_ALIASES:
-        return _LEAGUE_ALIASES[key]
-
-    # 2. Substring match against DB vocab
-    for name in LEAGUE_VOCAB:
-        if key in name.lower() or name.lower() in key:
-            return name
-
-    # 3. difflib
-    if LEAGUE_VOCAB:
-        vocab_lower = [league.lower() for league in LEAGUE_VOCAB]
-        matches = difflib.get_close_matches(key, vocab_lower, n=1, cutoff=0.6)
-        if matches:
-            return LEAGUE_VOCAB[vocab_lower.index(matches[0])]
-
-    return raw
-
-
 # ── Temporal expression resolver ─────────────────────────────────────────────
 _YEAR_RE = re.compile(r"\b(20\d{2})\b")
+
 
 def resolve_temporal(query: str) -> Optional[int]:
     """
@@ -210,6 +59,7 @@ _FIXTURE_RE = re.compile(
     r"^(?:.*?)\b(.+?)\s+(?:vs\.?|versus|v\.?|against|[-–])\s+(.+?)(?:\s+(?:in|on|at|this|last|next|for|\d{4}).*)?$",
     re.IGNORECASE,
 )
+
 
 def detect_fixture(query: str):
     """

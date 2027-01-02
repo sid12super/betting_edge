@@ -7,7 +7,17 @@ import re
 import time
 from typing import Dict, List, Optional, Tuple
 
-from config import SECRET_NAMES, get_int_setting, get_secret
+from betting_edge.config import (
+    MAX_QUERY_CHARS_DEFAULT,
+    ODDS_CACHE_TTL_SECONDS_DEFAULT,
+    ODDS_CACHE_TTL_SECONDS_MIN,
+    RATE_LIMIT_DEFAULTS,
+    SCAN_MATCH_LIMIT_DEFAULT,
+    SCAN_MATCH_LIMIT_MAX,
+    SECRET_NAMES,
+    get_int_setting,
+    get_secret,
+)
 
 REDACTED = "[REDACTED]"
 
@@ -60,7 +70,7 @@ def safe_log(message: object) -> None:
 
 def sanitize_user_query(text: Optional[str], max_chars: Optional[int] = None) -> str:
     """Treat assistant input as data: strip control chars and cap length."""
-    limit = max_chars if max_chars is not None else get_int_setting("MAX_QUERY_CHARS", 400)
+    limit = max_chars if max_chars is not None else get_int_setting("MAX_QUERY_CHARS", MAX_QUERY_CHARS_DEFAULT)
     cleaned = (text or "").replace("\x00", " ")
     cleaned = re.sub(r"[\r\n\t]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
@@ -137,15 +147,9 @@ def reset_rate_limiter() -> None:
 
 def check_rate_limit(action: str, session_id: str = "global") -> Tuple[bool, str]:
     """Apply the configured limit for an action. Returns (allowed, message)."""
-    defaults = {
-        "llm": ("LLM_MAX_CALLS_PER_WINDOW", 12, "LLM_WINDOW_SECONDS", 600, "LLM_COOLDOWN_SECONDS", 8),
-        "scan": ("SCAN_MAX_CALLS_PER_WINDOW", 4, "SCAN_WINDOW_SECONDS", 600, "SCAN_COOLDOWN_SECONDS", 30),
-        "odds": ("ODDS_MAX_CALLS_PER_WINDOW", 8, "ODDS_WINDOW_SECONDS", 600, "ODDS_COOLDOWN_SECONDS", 15),
-        "data_fetch": ("DATA_FETCH_MAX_CALLS_PER_WINDOW", 6, "DATA_FETCH_WINDOW_SECONDS", 600, "DATA_FETCH_COOLDOWN_SECONDS", 20),
-    }
-    if action not in defaults:
+    if action not in RATE_LIMIT_DEFAULTS:
         return True, ""
-    max_name, max_default, window_name, window_default, cool_name, cool_default = defaults[action]
+    max_name, max_default, window_name, window_default, cool_name, cool_default = RATE_LIMIT_DEFAULTS[action]
     allowed, retry = _LIMITER.check(
         key=f"{session_id}:{action}",
         max_calls=get_int_setting(max_name, max_default),
@@ -158,12 +162,15 @@ def check_rate_limit(action: str, session_id: str = "global") -> Tuple[bool, str
 
 
 def max_query_chars() -> int:
-    return get_int_setting("MAX_QUERY_CHARS", 400)
+    return get_int_setting("MAX_QUERY_CHARS", MAX_QUERY_CHARS_DEFAULT)
 
 
 def scan_match_limit() -> int:
-    return max(1, min(get_int_setting("SCAN_MATCH_LIMIT", 12), 20))
+    return max(1, min(get_int_setting("SCAN_MATCH_LIMIT", SCAN_MATCH_LIMIT_DEFAULT), SCAN_MATCH_LIMIT_MAX))
 
 
 def odds_cache_ttl_seconds() -> int:
-    return max(30, get_int_setting("ODDS_CACHE_TTL_SECONDS", 300))
+    return max(
+        ODDS_CACHE_TTL_SECONDS_MIN,
+        get_int_setting("ODDS_CACHE_TTL_SECONDS", ODDS_CACHE_TTL_SECONDS_DEFAULT),
+    )
