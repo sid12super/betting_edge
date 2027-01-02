@@ -4,6 +4,7 @@ import os
 
 def test_deprecated_shims_export_old_names():
     from agent_modules.behavior_agent_wrapper import BehaviorAgentLC
+    from agent_modules.prediction_agent_wrapper import PredictionAgentLC
     from agent_modules.ethics_agent_wrapper import EthicsAgentLC, ethics_check_status
     from agent_modules.recommendation_agent_wrapper import RecommendationAgentLC
     from agent_modules.verification_agent_wrapper import (
@@ -12,6 +13,7 @@ def test_deprecated_shims_export_old_names():
         resolve_market_odds,
     )
     from betting_edge.agents.behavior import BehaviorAgent
+    from betting_edge.agents.prediction import PredictionAgent
     from betting_edge.agents.ethics import EthicsAgent
     from betting_edge.agents.recommendation import RecommendationAgent
     from betting_edge.agents.verification import VerificationAgent
@@ -20,6 +22,7 @@ def test_deprecated_shims_export_old_names():
     import llm_client
 
     assert BehaviorAgentLC is BehaviorAgent
+    assert issubclass(PredictionAgentLC, PredictionAgent)
     assert EthicsAgentLC is EthicsAgent
     assert RecommendationAgentLC is RecommendationAgent
     assert VerificationAgentLC is VerificationAgent

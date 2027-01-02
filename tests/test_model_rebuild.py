@@ -338,7 +338,7 @@ def test_recommendation_does_not_bet_on_insufficient_history(monkeypatch):
     from agent_modules.recommendation_agent_wrapper import RecommendationAgentLC
 
     monkeypatch.setattr(
-        "agent_modules.recommendation_agent_wrapper.complete_text",
+        "betting_edge.agents.recommendation.complete_text",
         lambda system, user, max_tokens=1024, effort="low": "Analysis only. Only bet what you can afford to lose.",
     )
     result = RecommendationAgentLC().invoke(
