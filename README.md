@@ -177,6 +177,8 @@ The app reads Streamlit secrets first, then environment variables / `.env`.
 
 **3. Run**
 ```bash
+streamlit run app.py
+# Streamlit Cloud still starts from the shim:
 streamlit run streamlit_app.py
 ```
 
@@ -187,6 +189,20 @@ The app starts even if keys are missing and shows which secrets still need to be
 ## 📁 Project Structure
 
 ```
+app.py                                # Streamlit entrypoint
+streamlit_app.py                      # Streamlit Cloud shim that runs app.py
+ui/                                   # Streamlit screens and session helpers
+│   ├── sidebar.py
+│   ├── assistant_tab.py
+│   ├── scan.py
+│   ├── dashboard.py
+│   ├── stats.py
+│   ├── odds.py
+│   ├── admin.py
+│   ├── components.py
+│   ├── styles.py
+│   ├── helpers.py
+│   └── state.py
 betting_edge/                         # Application package (Wave 1 foundation)
 │   ├── config.py                     # Secrets, DB path, sports, leagues, limits
 │   └── data/
@@ -212,12 +228,11 @@ llm_client.py                         # Lazy Anthropic Claude client
 config.py                             # Deprecated re-export of betting_edge.config
 team_matching.py                      # Deprecated re-export of team_names
 utils.py
-streamlit_app.py                      # Streamlit Cloud entrypoint
 pyproject.toml
 requirements.txt                      # Installed by Streamlit Cloud
 ```
 
-See `docs/REFACTOR_PLAN.md` for the remaining UI and agents waves.
+See `docs/REFACTOR_PLAN.md` for the remaining agents wave.
 
 ---
 
