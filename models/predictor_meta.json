@@ -103,8 +103,8 @@
       "has_draw": false,
       "model_path": "models/college_football_xgb.json",
       "calibration": {
-        "method": "isotonic",
-        "used": true
+        "method": null,
+        "used": false
       },
       "eval": {
         "sport_type": "college_football",

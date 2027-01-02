@@ -229,6 +229,18 @@ class VerificationAgentLC(Runnable):
         match_details = inputs.get("match")
         prediction_data = inputs.get("prediction")
 
+        prediction_status = (prediction_data or {}).get("status")
+        if prediction_status in {"insufficient_history", "error"}:
+            return {
+                "value_edge": "Low",
+                "confidence": "Low",
+                "message": (prediction_data or {}).get("message")
+                or "Prediction is not reliable enough for a value bet.",
+                "raw_value_edge": 0.0,
+                "recommended_bet_side": "None",
+                "all_value_edges": {},
+            }
+
         if self.data_agent is None:
             return {
                 "value_edge": "--",
