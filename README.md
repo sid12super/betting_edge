@@ -88,7 +88,7 @@ Uses your **Risk Tolerance** slider to classify how you should approach the bet.
 Claude Haiku writes a concise summary combining prediction, edge, and behavior guidance into plain English. Set `ANTHROPIC_MODEL` to `claude-sonnet-5-6` if you want Sonnet instead.
 
 ### 6. Ethics & Safety Check
-A fine-tuned DistilBERT classifier screens the recommendation text.
+A distilled DistilBERT classifier screens the recommendation text. It was trained to match the original DeBERTa ethics teacher, which is too large for Streamlit Community Cloud.
 
 | Result | Meaning |
 |---|---|
@@ -222,6 +222,8 @@ betting_edge/
 | `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com) |
 | `ANTHROPIC_MODEL` | Optional. Defaults to `claude-haiku-5-5`. Use `claude-sonnet-5-6` for Sonnet. |
 | `ODDS_API_KEY` | [the-odds-api.com](https://the-odds-api.com) |
+| `ETHICS_MODEL_REPO` | Optional Hugging Face repo id for the distilled ethics model if Git LFS files are unavailable |
+| `HF_TOKEN` | Optional Hugging Face token, only needed if `ETHICS_MODEL_REPO` is private |
 
 On Streamlit Community Cloud, add the same names under **App settings → Secrets**. The ethics classifier is stored in Git LFS; if those files are missing, the app still starts but fails closed and blocks bet suggestions.
 

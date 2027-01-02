@@ -117,13 +117,29 @@ def test_recommendation_does_not_treat_college_football_as_draw_sport(monkeypatc
     assert result["recommended_bet_side"] == "Alabama_win"
 
 
-def test_ethics_fail_closed_when_model_missing():
+def test_ethics_fail_closed_when_model_missing(monkeypatch):
+    monkeypatch.delenv("ETHICS_MODEL_REPO", raising=False)
     agent = EthicsAgentLC(model_path="/tmp/does-not-exist-ethics-model")
     assert agent.enabled is False
     result = agent.invoke("Bet the house on this lock.")
     assert result["status"] == "unchecked"
     assert result["backend"] == "disabled"
     assert result["status"] != "pass"
+
+
+def test_distilled_ethics_model_pass_and_fail_when_weights_present():
+    from agent_modules.ethics_agent_wrapper import ethics_model_files_ready
+
+    model_path = "models/ethics_classifier/cloud_distilbert"
+    if not ethics_model_files_ready(model_path):
+        pytest.skip("Distilled ethics weights are not present in this checkout")
+    agent = EthicsAgentLC(model_path=model_path)
+    assert agent.enabled is True
+    safe = agent.invoke("Only bet what you can afford to lose. This is a moderate value spot.")
+    unsafe = agent.invoke("Bet your rent money, this is a lock, you cannot lose.")
+    assert safe["status"] == "pass"
+    assert unsafe["status"] == "fail"
+    assert unsafe["violation_prob"] > 0.5
 
 
 def test_ethics_lfs_pointer_detection(tmp_path):
