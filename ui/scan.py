@@ -129,6 +129,10 @@ def render_scan_mode() -> None:
                 winner = prediction.get("predicted_winner_model", "N/A")
                 confidence = verification.get("confidence", "--")
                 rec_display = format_scan_bet_side(verification.get("recommended_bet_side") or "None")
+                if prediction.get("status") == "insufficient_history":
+                    winner = "Insufficient history"
+                    rec_display = "None"
+                    confidence = "Low"
                 gradient, edge_tag = scan_edge_style(raw_edge)
 
                 edge_display = f"{raw_edge:.2%}" if raw_edge != 0.0 else "N/A"

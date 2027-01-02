@@ -317,6 +317,58 @@ def test_insufficient_history_is_not_treated_as_a_value_bet():
     assert result["raw_value_edge"] == 0.0
 
 
+def test_history_cache_refreshes_after_database_is_filled(tmp_path):
+    from training.predict import SportPredictor
+
+    db_path = tmp_path / "live.db"
+    predictor = SportPredictor(db_path=str(db_path))
+    match = {
+        "sport_type": "football",
+        "fixture": {"id": 900010, "date": "2026-12-30"},
+        "teams": {"home": {"name": "Arsenal"}, "away": {"name": "Chelsea"}},
+    }
+    assert predictor.has_sufficient_history(match) is False
+    from training.sample_data import load_sample_database
+
+    load_sample_database(str(db_path))
+    assert predictor.has_sufficient_history(match) is True
+
+
+def test_recommendation_does_not_bet_on_insufficient_history(monkeypatch):
+    from agent_modules.recommendation_agent_wrapper import RecommendationAgentLC
+
+    monkeypatch.setattr(
+        "agent_modules.recommendation_agent_wrapper.complete_text",
+        lambda system, user, max_tokens=1024, effort="low": "Analysis only. Only bet what you can afford to lose.",
+    )
+    result = RecommendationAgentLC().invoke(
+        {
+            "match": {
+                "sport_type": "basketball",
+                "fixture": {"date": "2026-03-01", "status": "scheduled"},
+                "teams": {"home": {"name": "Duke"}, "away": {"name": "UNC"}},
+                "goals": {"home": None, "away": None},
+            },
+            "prediction_output": {
+                "status": "insufficient_history",
+                "predicted_winner_model": "Duke",
+                "home_win_probability": 0.90,
+                "draw_probability": 0.0,
+                "away_win_probability": 0.10,
+            },
+            "verification_output": {
+                "raw_value_edge": 0.0,
+                "value_edge": "Low",
+                "confidence": "Low",
+                "recommended_bet_side": "None",
+            },
+            "behavior_output": {"action": "SAFE_PICK", "risk_factor": 0.2},
+        }
+    )
+    assert result["recommended_bet_side"] == "None"
+    assert result["safest_bet_side"] == "EXPLANATION_ONLY"
+
+
 def test_college_football_calibrator_is_not_loaded():
     agent = PredictionAgentLC()
     assert "college_football" not in agent.predictor.calibrators

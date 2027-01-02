@@ -235,6 +235,11 @@ def _render_deep_analysis(deep_analysis_result, selected_match_for_analysis) -> 
         d_prob = pred.get("draw_probability", 0.0)
         a_prob = pred.get("away_win_probability", 0.0)
         winner = pred.get("predicted_winner_model", "N/A")
+        if pred.get("status") == "insufficient_history":
+            st.warning(
+                pred.get("message")
+                or "Not enough finished matches before kickoff to rate both teams. No bet is suggested."
+            )
         render_card(
             "Prediction Model Output",
             icon="📊",
@@ -351,7 +356,11 @@ def _render_deep_analysis(deep_analysis_result, selected_match_for_analysis) -> 
         bet_budget = st.session_state.get("bet_budget", 0)
         ethics_output_for_stake = deep_analysis_result.get("ethics", {})
         ethics_ok = ethics_allows_stake(ethics_output_for_stake)
-        stake_amount = suggested_stake(bet_budget, action_tag, ethics_output_for_stake)
+        prediction_status = (deep_analysis_result.get("prediction") or {}).get("status")
+        if prediction_status == "insufficient_history":
+            stake_amount = 0.0
+        else:
+            stake_amount = suggested_stake(bet_budget, action_tag, ethics_output_for_stake)
 
         recommendation = deep_analysis_result.get("recommendation", {})
         recommended_side = recommendation.get("recommended_bet_side", "None")
@@ -374,7 +383,12 @@ def _render_deep_analysis(deep_analysis_result, selected_match_for_analysis) -> 
         if isinstance(risk_factor, float):
             rf_cls = "pos" if risk_factor < 0.4 else ("warn" if risk_factor < 0.7 else "neg")
 
-        if not ethics_ok:
+        if prediction_status == "insufficient_history":
+            stake_html = (
+                '<div class="info-strip" style="margin-top:8px;">No stake — there is not enough '
+                "match history to rate both teams.</div>"
+            )
+        elif not ethics_ok:
             stake_html = (
                 '<div class="info-strip" style="margin-top:8px;">No stake — the ethics check '
                 "blocked this recommendation or could not run.</div>"

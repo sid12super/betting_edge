@@ -41,6 +41,7 @@ class SportPredictor:
         self.calibrators: Dict[str, Any] = {}
         self.meta: Dict[str, Any] = {}
         self._history_cache: Dict[str, Any] = {}
+        self._history_fingerprint = None
         self._load()
 
     def _load(self) -> None:
@@ -71,7 +72,20 @@ class SportPredictor:
     def ready(self) -> bool:
         return bool(self.models)
 
+    def _db_fingerprint(self):
+        if not self.db_path:
+            return None
+        path = Path(self.db_path)
+        if not path.is_file():
+            return None
+        stat = path.stat()
+        return (stat.st_mtime_ns, stat.st_size)
+
     def _history(self, sport_type: str):
+        fingerprint = self._db_fingerprint()
+        if fingerprint != self._history_fingerprint:
+            self._history_cache = {}
+            self._history_fingerprint = fingerprint
         if sport_type in self._history_cache:
             return self._history_cache[sport_type]
         if not self.db_path:
