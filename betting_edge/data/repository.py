@@ -185,6 +185,19 @@ def get_latest_odds_tuple(match_id: int, db_path: str = DB_PATH) -> Optional[Tup
     return row
 
 
+def get_latest_odds_row(match_id: int, db_path: str = DB_PATH) -> Optional[Dict]:
+    """Return the newest stored odds row, including last_updated, or None."""
+    row = _safe_fetch_one(
+        """
+        SELECT home_team_odds, away_team_odds, draw_odds, last_updated
+        FROM odds WHERE match_id = ? ORDER BY last_updated DESC LIMIT 1
+        """,
+        (match_id,),
+        db_path,
+    )
+    return row or None
+
+
 def get_match_odds_lookup(match_id: int, db_path: str = DB_PATH) -> Optional[Tuple]:
     conn = connect(db_path)
     cursor = conn.cursor()

@@ -10,7 +10,11 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from betting_edge.config import ODDS_TAB_SPORT_KEYS
+from betting_edge.config import (
+    ODDS_TAB_SPORT_KEYS,
+    VALUE_EDGE_LARGE_MIN,
+    VALUE_EDGE_SMALL_MAX,
+)
 from security import safe_error_message
 
 STAKE_FRACTION_MAP = {
@@ -77,12 +81,12 @@ def format_marked_bet_side(recommended_side: Optional[str]) -> str:
 
 
 def scan_edge_style(raw_edge: float) -> Tuple[str, str]:
-    if raw_edge >= 0.15:
+    if raw_edge >= VALUE_EDGE_LARGE_MIN:
         return (
             "linear-gradient(135deg,#00C853 0%,#1B5E20 100%)",
             '<span class="ctag ctag-safe">HIGH EDGE</span>',
         )
-    if raw_edge >= 0.05:
+    if raw_edge >= VALUE_EDGE_SMALL_MAX:
         return (
             "linear-gradient(135deg,#FFB300 0%,#E65100 100%)",
             '<span class="ctag ctag-value">MED EDGE</span>',
@@ -91,6 +95,53 @@ def scan_edge_style(raw_edge: float) -> Tuple[str, str]:
         "linear-gradient(135deg,#455A64 0%,#263238 100%)",
         '<span class="ctag ctag-neutral">LOW EDGE</span>',
     )
+
+
+INSUFFICIENT_HISTORY_SCAN_MESSAGE = (
+    "Not enough finished matches before kickoff to rate both teams. No bet is suggested."
+)
+
+
+def scan_card_view(
+    prediction: Dict[str, Any],
+    verification: Dict[str, Any],
+    raw_edge: float,
+) -> Dict[str, Any]:
+    """Display fields for one Scan Mode card, including the cold-start state."""
+    if (prediction or {}).get("status") == "insufficient_history":
+        return {
+            "insufficient_history": True,
+            "winner": "Not enough history",
+            "confidence": "Low",
+            "bet_side": "None",
+            "edge_display": "N/A",
+            "edge_cls": "mute",
+            "gradient": "linear-gradient(135deg,#455A64 0%,#263238 100%)",
+            "edge_tag": '<span class="ctag ctag-neutral">NOT ENOUGH HISTORY</span>',
+            "home_prob": None,
+            "draw_prob": None,
+            "away_prob": None,
+            "message": (prediction or {}).get("message") or INSUFFICIENT_HISTORY_SCAN_MESSAGE,
+        }
+
+    rec_display = format_scan_bet_side((verification or {}).get("recommended_bet_side") or "None")
+    gradient, edge_tag = scan_edge_style(raw_edge)
+    edge_display = f"{raw_edge:.2%}" if raw_edge != 0.0 else "N/A"
+    edge_cls = "pos" if raw_edge > 0 else ("neg" if raw_edge < 0 else "mute")
+    return {
+        "insufficient_history": False,
+        "winner": (prediction or {}).get("predicted_winner_model", "N/A"),
+        "confidence": (verification or {}).get("confidence", "--"),
+        "bet_side": rec_display,
+        "edge_display": edge_display,
+        "edge_cls": edge_cls,
+        "gradient": gradient,
+        "edge_tag": edge_tag,
+        "home_prob": (prediction or {}).get("home_win_probability", 0.0),
+        "draw_prob": (prediction or {}).get("draw_probability", 0.0),
+        "away_prob": (prediction or {}).get("away_win_probability", 0.0),
+        "message": "",
+    }
 
 
 def filter_scan_results(

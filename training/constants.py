@@ -10,8 +10,9 @@ from pathlib import Path
 
 from betting_edge.config import (
     FINISHED_MATCH_STATUSES,
+    ODDS_STALENESS_HOURS as ODDS_STALENESS_HOURS,
     SPORT_TYPES,
-    get_int_setting,
+    odds_staleness_hours as odds_staleness_hours,
     sport_has_draw as config_sport_has_draw,
 )
 
@@ -22,9 +23,6 @@ FINISHED_STATUSES = {status.lower() for status in FINISHED_MATCH_STATUSES} | {
     "full-time",
     "full time",
 }
-
-# Default freshness window for stored odds. Config reads the override.
-ODDS_STALENESS_HOURS = 6
 
 # proportional (default) or shin
 DEVIG_METHOD = "proportional"
@@ -87,11 +85,6 @@ XGBOOST_PARAMS = {
 
 def model_path_for_sport(sport_type: str) -> Path:
     return MODEL_DIR / f"{sport_type}_xgb.json"
-
-
-def odds_staleness_hours() -> float:
-    value = get_int_setting("ODDS_STALENESS_HOURS", ODDS_STALENESS_HOURS)
-    return float(value) if value > 0 else float(ODDS_STALENESS_HOURS)
 
 
 def sport_has_draw(sport_type: str | None) -> bool:

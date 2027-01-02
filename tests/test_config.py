@@ -4,19 +4,25 @@ from betting_edge.config import (
     DB_PATH,
     FOOTBALL_COMPETITION_CODES,
     FOOTBALL_LEAGUE_IDS,
+    ODDS_STALENESS_HOURS,
     ODDS_TAB_SPORT_KEYS,
     RATE_LIMIT_DEFAULTS,
     SCAN_LEAGUES,
     SPORT_DEFINITIONS,
     SPORT_TYPES,
+    VALUE_EDGE_LARGE_MIN,
+    VALUE_EDGE_SMALL_MAX,
     default_college_year,
     default_football_season,
     football_competition_code,
+    format_value_edge_percent,
     get_secret,
     odds_api_sport_key,
+    odds_staleness_hours,
     season_input_max,
     sport_has_draw,
     sport_key_name,
+    value_edge_size_label,
 )
 
 
@@ -54,6 +60,17 @@ def test_season_helpers_use_july_cutoff():
     assert default_football_season(datetime(2026, 7, 1)) == 2026
     assert default_college_year(datetime(2026, 3, 1)) == 2026
     assert season_input_max(datetime(2026, 3, 1)) == 2027
+
+
+def test_odds_staleness_and_edge_size_thresholds():
+    assert ODDS_STALENESS_HOURS == 6
+    assert odds_staleness_hours() == 6
+    assert VALUE_EDGE_SMALL_MAX == 0.05
+    assert VALUE_EDGE_LARGE_MIN == 0.15
+    assert value_edge_size_label(0.049) == "small"
+    assert value_edge_size_label(0.0573) == "medium"
+    assert value_edge_size_label(0.15) == "large"
+    assert format_value_edge_percent(0.0573) == "5.73%"
 
 
 def test_rate_limit_defaults_match_public_app_limits():

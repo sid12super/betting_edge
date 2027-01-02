@@ -152,16 +152,7 @@ class DataAgent:
         from betting_edge.agents.odds import fetch_odds_for_match
 
         if self.odds_agent is None:
-            db_odds = repository.get_latest_odds_tuple(match_id, self.db_path)
-            if db_odds:
-                return {
-                    "home_team_odds": db_odds[0],
-                    "away_team_odds": db_odds[1],
-                    "draw_odds": db_odds[2],
-                }
             self.logger.error("OddsAgent not initialized. Cannot fetch live odds.")
-            return None
-
         return fetch_odds_for_match(
             match_id,
             db_path=self.db_path,

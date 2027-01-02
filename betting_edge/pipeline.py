@@ -327,6 +327,7 @@ class BettingEdgePipeline:
             prediction_output=prediction,
             verification_output=verification,
             behavior_output=behavior,
+            user_risk_tolerance=context.risk_tolerance,
         )
         ethics = self._ethics().check(recommendation.recommendation_text)
         recommendation_payload = recommendation.dict()

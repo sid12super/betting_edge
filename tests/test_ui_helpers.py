@@ -15,6 +15,7 @@ from ui.helpers import (
     map_sport_to_odds_api,
     match_option_label,
     probability_class,
+    scan_card_view,
     scan_edge_style,
     scan_row_to_match,
     suggested_stake,
@@ -56,6 +57,41 @@ def test_scan_filters_and_row_conversion():
     assert scan_edge_style(0.16)[1].endswith("HIGH EDGE</span>")
     assert scan_edge_style(0.06)[1].endswith("MED EDGE</span>")
     assert scan_edge_style(0.01)[1].endswith("LOW EDGE</span>")
+
+    cold = scan_card_view(
+        {
+            "status": "insufficient_history",
+            "predicted_winner_model": "Liverpool FC",
+            "home_win_probability": 0.52,
+            "draw_probability": 0.23,
+            "away_win_probability": 0.25,
+            "message": "Not enough finished matches before kickoff to rate both teams.",
+        },
+        {"recommended_bet_side": "Liverpool FC_win", "confidence": "Low"},
+        0.12,
+    )
+    assert cold["insufficient_history"] is True
+    assert cold["winner"] == "Not enough history"
+    assert cold["bet_side"] == "None"
+    assert cold["edge_display"] == "N/A"
+    assert cold["home_prob"] is None
+    assert "No bet is suggested" in cold["message"] or "Not enough" in cold["message"]
+    assert "52" not in str(cold["home_prob"])
+
+    live = scan_card_view(
+        {
+            "status": "ok",
+            "predicted_winner_model": "Liverpool FC",
+            "home_win_probability": 0.52,
+            "draw_probability": 0.23,
+            "away_win_probability": 0.25,
+        },
+        {"recommended_bet_side": "Liverpool FC_win", "confidence": "Medium"},
+        0.12,
+    )
+    assert live["insufficient_history"] is False
+    assert live["home_prob"] == 0.52
+    assert live["edge_display"] == "12.00%"
 
     row = pd.Series(
         {

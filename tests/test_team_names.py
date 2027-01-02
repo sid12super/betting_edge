@@ -33,6 +33,15 @@ def test_fuzzy_match_league_aliases():
     assert fuzzy_match_league("Premier League", vocab=vocab) == "Premier League"
 
 
+def test_college_normalize_and_same_team_matching():
+    assert normalize_team_name("Duke", sport_type="basketball") == normalize_team_name(
+        "Duke Blue Devils", sport_type="basketball"
+    )
+    assert normalize_team_name("Appalachian State", sport_type="college_football") == normalize_team_name(
+        "App State", sport_type="college_football"
+    )
+
+
 def test_team_matching_shim_reexports_normalize():
     from team_matching import normalize_team_name as shim_normalize
 

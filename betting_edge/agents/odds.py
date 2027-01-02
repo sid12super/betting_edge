@@ -17,22 +17,34 @@ from betting_edge.config import (
 )
 from betting_edge.data import repository
 from betting_edge.data.providers import OddsAgent
-from betting_edge.data.team_names import normalize_team_name
+from betting_edge.data.team_names import names_refer_to_same_team, normalize_team_name
 from security import safe_log
+from training.odds_math import odds_are_fresh
 
 
-def _names_match(left: str, right: str) -> bool:
-    return left == right or left in right or right in left
+def _names_match(left: str, right: str, sport_type: Optional[str] = None) -> bool:
+    if names_refer_to_same_team(left, right, sport_type=sport_type):
+        return True
+    left_normalized = normalize_team_name(left, sport_type=sport_type)
+    right_normalized = normalize_team_name(right, sport_type=sport_type)
+    return (
+        left_normalized == right_normalized
+        or left_normalized in right_normalized
+        or right_normalized in left_normalized
+    )
 
 
-def match_odds_event(events, home_team: str, away_team: str) -> Optional[Dict]:
+def match_odds_event(
+    events,
+    home_team: str,
+    away_team: str,
+    sport_type: Optional[str] = None,
+) -> Optional[Dict]:
     """Return the Odds API event whose teams match the stored fixture."""
-    home_normalized = normalize_team_name(home_team)
-    away_normalized = normalize_team_name(away_team)
     for event in events or []:
-        event_home = normalize_team_name(event.get("home_team", ""))
-        event_away = normalize_team_name(event.get("away_team", ""))
-        if _names_match(home_normalized, event_home) and _names_match(away_normalized, event_away):
+        if _names_match(home_team, event.get("home_team", ""), sport_type) and _names_match(
+            away_team, event.get("away_team", ""), sport_type
+        ):
             return event
     return None
 
@@ -44,8 +56,6 @@ def extract_h2h_odds(
     sport_type: str,
 ) -> Optional[Dict[str, Optional[float]]]:
     """Pick the first complete h2h bookmaker line from a matched Odds API event."""
-    home_normalized = normalize_team_name(home_team)
-    away_normalized = normalize_team_name(away_team)
     for bookmaker in event.get("bookmakers", []) or []:
         for market in bookmaker.get("markets", []) or []:
             if market.get("key") != "h2h":
@@ -54,10 +64,9 @@ def extract_h2h_odds(
             for outcome in market.get("outcomes", []) or []:
                 name = outcome.get("name", "")
                 price = outcome.get("price")
-                outcome_normalized = normalize_team_name(name)
-                if _names_match(home_normalized, outcome_normalized):
+                if _names_match(home_team, name, sport_type):
                     temp_odds["home"] = price
-                elif _names_match(away_normalized, outcome_normalized):
+                elif _names_match(away_team, name, sport_type):
                     temp_odds["away"] = price
                 elif str(name).lower() == "draw":
                     temp_odds["draw"] = price
@@ -81,14 +90,18 @@ def fetch_odds_for_match(
     odds_api_key: Optional[str] = None,
 ) -> Optional[Dict[str, float]]:
     """Return home/away/draw decimal odds for a stored match, or None."""
-    db_odds = repository.get_latest_odds_tuple(match_id, db_path)
-    if db_odds:
+    stored = repository.get_latest_odds_row(match_id, db_path)
+    if stored and odds_are_fresh(stored.get("last_updated")):
         safe_log(f"Using database odds for match ID {match_id}.")
         return {
-            "home_team_odds": db_odds[0],
-            "away_team_odds": db_odds[1],
-            "draw_odds": db_odds[2],
+            "home_team_odds": stored.get("home_team_odds"),
+            "away_team_odds": stored.get("away_team_odds"),
+            "draw_odds": stored.get("draw_odds"),
         }
+    if stored:
+        safe_log(
+            f"Stored odds for match ID {match_id} are stale. Fetching live odds."
+        )
 
     match_details = repository.get_match_odds_lookup(match_id, db_path)
     if not match_details:
@@ -140,7 +153,9 @@ def fetch_odds_for_match(
         )
         return None
 
-    target_match_odds = match_odds_event(odds_data_from_api, home_team, away_team)
+    target_match_odds = match_odds_event(
+        odds_data_from_api, home_team, away_team, sport_type_from_db
+    )
     if not target_match_odds:
         safe_log(
             f"Could not find odds for '{home_team} vs {away_team}' in API response "

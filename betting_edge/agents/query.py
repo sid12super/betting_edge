@@ -106,16 +106,19 @@ class QueryAgent:
             **{k: payload.get(k) for k in allowed if k in payload or k == "sport_type"}
         )
 
+        sport_type = structured.sport_type
         if structured.team_name:
-            structured.team_name = fuzzy_match_team(structured.team_name)
+            structured.team_name = fuzzy_match_team(structured.team_name, sport_type=sport_type)
         if structured.away_team_name:
-            structured.away_team_name = fuzzy_match_team(structured.away_team_name)
+            structured.away_team_name = fuzzy_match_team(
+                structured.away_team_name, sport_type=sport_type
+            )
 
         if fixture and not structured.away_team_name:
             home_raw, away_raw = fixture
             if not structured.team_name:
-                structured.team_name = fuzzy_match_team(home_raw)
-            structured.away_team_name = fuzzy_match_team(away_raw)
+                structured.team_name = fuzzy_match_team(home_raw, sport_type=sport_type)
+            structured.away_team_name = fuzzy_match_team(away_raw, sport_type=sport_type)
 
         if structured.competition_code:
             structured.competition_code = fuzzy_match_league(structured.competition_code)
