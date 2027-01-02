@@ -1,0 +1,8 @@
+{
+  "teacher": "DebertaV2ForSequenceClassification",
+  "student": "DistilBertForSequenceClassification",
+  "validation_agreement": 0.9492,
+  "train_examples": 331,
+  "val_examples": 59,
+  "label_convention": "0=VIOLATION, 1=SAFE"
+}

@@ -1,1 +1,7 @@
 models/ethics_classifier/**/* filter=lfs diff=lfs merge=lfs -text
+# Keep the Cloud student metadata in regular Git so the app can see the
+# classifier layout even when LFS weights are unavailable. Only the weights
+# need LFS; runtime can also download them from ETHICS_MODEL_REPO.
+models/ethics_classifier/cloud_distilbert/*.json -filter -diff -merge text
+models/ethics_classifier/cloud_distilbert/*.txt -filter -diff -merge text
+models/ethics_classifier/cloud_distilbert/model.safetensors filter=lfs diff=lfs merge=lfs -text
