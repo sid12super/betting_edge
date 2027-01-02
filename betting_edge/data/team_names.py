@@ -8,6 +8,7 @@ from typing import List, Optional, Tuple
 
 from betting_edge.config import DB_PATH
 from betting_edge.data.repository import load_query_vocab
+from training.team_keys import team_key
 
 # Manual alias map: DB name fragment → Odds API name fragment (both lowercased, accent-stripped)
 TEAM_ALIASES = {
@@ -172,6 +173,20 @@ QUERY_TEAM_ALIASES = {
     "galatasaray": "Galatasaray SK",
     "copenhagen": "FC København",
     "bodo glimt": "FK Bodø/Glimt",
+    "duke": "Duke",
+    "uconn": "Connecticut",
+    "connecticut": "Connecticut",
+    "unc": "North Carolina",
+    "north carolina": "North Carolina",
+    "ole miss": "Ole Miss",
+    "pitt": "Pittsburgh",
+    "pittsburgh": "Pittsburgh",
+    "umass": "Massachusetts",
+    "app state": "Appalachian State",
+    "appalachian state": "Appalachian State",
+    "fiu": "Florida International",
+    "miami fl": "Miami",
+    "miami oh": "Miami (OH)",
 }
 
 LEAGUE_ALIASES = {
@@ -207,10 +222,34 @@ def reload_vocab(db_path: str = DB_PATH) -> Tuple[List[str], List[str]]:
 reload_vocab()
 
 
-def normalize_team_name(name: Optional[str]) -> str:
+def names_refer_to_same_team(
+    left: Optional[str],
+    right: Optional[str],
+    sport_type: Optional[str] = None,
+) -> bool:
+    """True when two labels resolve to the same soccer or college team key."""
+    if not left or not right:
+        return False
+    left_norm = normalize_team_name(left, sport_type=sport_type)
+    right_norm = normalize_team_name(right, sport_type=sport_type)
+    if left_norm == right_norm or left_norm in right_norm or right_norm in left_norm:
+        return True
+    sports = [sport_type] if sport_type else ["football", "college_football", "basketball"]
+    for sport in sports:
+        left_key = team_key(left, sport)
+        right_key = team_key(right, sport)
+        if left_key and left_key == right_key:
+            return True
+    return False
+
+
+def normalize_team_name(name: Optional[str], sport_type: Optional[str] = None) -> str:
     """Remove common prefixes/suffixes and extra words for better matching."""
     if not name:
         return ""
+    sport = (sport_type or "").strip().lower()
+    if sport in {"college_football", "ncaaf", "cfb", "basketball", "ncaab", "cbb"}:
+        return team_key(name, sport)
     name = str(name).lower().strip()
     name = "".join(
         c for c in unicodedata.normalize("NFD", name) if unicodedata.category(c) != "Mn"
@@ -240,6 +279,7 @@ def fuzzy_match_team(
     raw: str,
     cutoff: float = 0.55,
     vocab: Optional[List[str]] = None,
+    sport_type: Optional[str] = None,
 ) -> Optional[str]:
     """Map a raw team string to the best canonical DB team name."""
     if not raw:
@@ -248,10 +288,18 @@ def fuzzy_match_team(
     team_vocab = TEAM_VOCAB if vocab is None else vocab
 
     if key in QUERY_TEAM_ALIASES:
-        return QUERY_TEAM_ALIASES[key]
+        alias = QUERY_TEAM_ALIASES[key]
+        if not team_vocab or alias in team_vocab:
+            return alias
+        for name in team_vocab:
+            if names_refer_to_same_team(alias, name, sport_type=sport_type):
+                return name
+        return alias
 
     for name in team_vocab:
         if key in name.lower() or name.lower() in key:
+            return name
+        if names_refer_to_same_team(raw, name, sport_type=sport_type):
             return name
 
     if team_vocab:

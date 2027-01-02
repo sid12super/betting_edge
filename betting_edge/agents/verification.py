@@ -121,23 +121,25 @@ def _live_book_rows(data_agent: Any, match_details: Dict) -> list:
         regions="us,eu,au,uk",
         markets="h2h",
     )
-    event = match_odds_event(events, home_team, away_team, normalize_team_name)
+    def normalize_fn(name):
+        return normalize_team_name(name, sport_type=sport_type)
+    event = match_odds_event(events, home_team, away_team, normalize_fn)
     if event is None and odds_api_sport == "soccer_uefa_champs_league":
         events = data_agent.odds_agent.get_upcoming_odds(
             sport="soccer",
             regions="us,eu,au,uk",
             markets="h2h",
         )
-        event = match_odds_event(events, home_team, away_team, normalize_team_name)
+        event = match_odds_event(events, home_team, away_team, normalize_fn)
     if event is None:
         return []
     return extract_h2h_prices(
         event,
         home_team,
         away_team,
-        normalize_team_name(home_team),
-        normalize_team_name(away_team),
-        normalize_team_name,
+        normalize_fn(home_team),
+        normalize_fn(away_team),
+        normalize_fn,
     )
 
 

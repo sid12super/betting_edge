@@ -157,6 +157,14 @@ ODDS_CACHE_TTL_SECONDS_MIN = 30
 
 FINISHED_MATCH_STATUSES = ("FINISHED", "COMPLETED", "MATCH FINISHED")
 
+# Stored odds older than this many hours are stale. Override with ODDS_STALENESS_HOURS.
+ODDS_STALENESS_HOURS = 6
+
+# Value-edge size labels. Scan cards and recommendation text must use these cutovers.
+# small: edge < 5%; medium: 5% <= edge < 15%; large: edge >= 15%.
+VALUE_EDGE_SMALL_MAX = 0.05
+VALUE_EDGE_LARGE_MIN = 0.15
+
 
 class MissingSecretError(RuntimeError):
     """Raised when a required API key is not configured."""
@@ -233,6 +241,34 @@ def get_int_setting(name: str, default: int) -> int:
         return int(str(raw).strip())
     except (TypeError, ValueError):
         return default
+
+
+def odds_staleness_hours() -> float:
+    """Freshness window for stored odds, in hours."""
+    value = get_int_setting("ODDS_STALENESS_HOURS", ODDS_STALENESS_HOURS)
+    return float(value) if value > 0 else float(ODDS_STALENESS_HOURS)
+
+
+def value_edge_size_label(raw_edge: object) -> str:
+    """Label a raw value edge using the configured size thresholds."""
+    try:
+        edge = float(raw_edge or 0.0)
+    except (TypeError, ValueError):
+        edge = 0.0
+    if edge < VALUE_EDGE_SMALL_MAX:
+        return "small"
+    if edge < VALUE_EDGE_LARGE_MIN:
+        return "medium"
+    return "large"
+
+
+def format_value_edge_percent(raw_edge: object) -> str:
+    """Format a raw value edge as a percentage for user-facing text."""
+    try:
+        edge = float(raw_edge or 0.0)
+    except (TypeError, ValueError):
+        edge = 0.0
+    return f"{edge:.2%}"
 
 
 def sport_has_draw(sport_type: Optional[str]) -> bool:

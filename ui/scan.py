@@ -10,8 +10,7 @@ from security import check_rate_limit, scan_match_limit
 from ui.components import render_card
 from ui.helpers import (
     filter_scan_results,
-    format_scan_bet_side,
-    scan_edge_style,
+    scan_card_view,
     scan_row_to_match,
 )
 from ui.state import get_cached_prediction_agent, get_cached_verification_agent
@@ -122,29 +121,38 @@ def render_scan_mode() -> None:
                 prediction = result["prediction"]
                 verification = result["verification"]
                 raw_edge = result["raw_edge"]
+                view = scan_card_view(prediction, verification, raw_edge)
 
                 home = match["teams"]["home"]["name"]
                 away = match["teams"]["away"]["name"]
                 kickoff = str(match["fixture"]["date"])[:16].replace("T", " ")
-                winner = prediction.get("predicted_winner_model", "N/A")
-                confidence = verification.get("confidence", "--")
-                rec_display = format_scan_bet_side(verification.get("recommended_bet_side") or "None")
-                if prediction.get("status") == "insufficient_history":
-                    winner = "Insufficient history"
-                    rec_display = "None"
-                    confidence = "Low"
-                gradient, edge_tag = scan_edge_style(raw_edge)
 
-                edge_display = f"{raw_edge:.2%}" if raw_edge != 0.0 else "N/A"
-                edge_cls = "pos" if raw_edge > 0 else ("neg" if raw_edge < 0 else "mute")
-                home_prob = prediction.get("home_win_probability", 0.0)
-                draw_prob = prediction.get("draw_probability", 0.0)
-                away_prob = prediction.get("away_win_probability", 0.0)
+                if view["insufficient_history"]:
+                    probs_html = f"""
+                    <div class="info-strip" style="margin-top:8px;">{view["message"]}</div>
+                    """
+                else:
+                    probs_html = f"""
+                    <div class="card-metric-row" style="margin-top:2px;">
+                      <div class="card-metric">
+                        <div class="cm-label">Home {home[:18]}</div>
+                        <div style="font-size:.9rem;color:#8B8F97;">{view["home_prob"]:.1%}</div>
+                      </div>
+                      <div class="card-metric">
+                        <div class="cm-label">Draw</div>
+                        <div style="font-size:.9rem;color:#8B8F97;">{view["draw_prob"]:.1%}</div>
+                      </div>
+                      <div class="card-metric">
+                        <div class="cm-label">Away {away[:18]}</div>
+                        <div style="font-size:.9rem;color:#8B8F97;">{view["away_prob"]:.1%}</div>
+                      </div>
+                    </div>
+                    """
 
                 render_card(
                     f"#{rank} · {home} vs {away}",
                     icon="⚽",
-                    gradient=gradient,
+                    gradient=view["gradient"],
                     content_html=f"""
                     <div class="card-metric-row">
                       <div class="card-metric" style="flex:2;min-width:150px;">
@@ -153,35 +161,22 @@ def render_scan_mode() -> None:
                       </div>
                       <div class="card-metric">
                         <div class="cm-label">Value Edge</div>
-                        <div class="cm-value xl {edge_cls}">{edge_display}</div>
-                        <div class="cm-sub">{edge_tag}</div>
+                        <div class="cm-value xl {view["edge_cls"]}">{view["edge_display"]}</div>
+                        <div class="cm-sub">{view["edge_tag"]}</div>
                       </div>
                       <div class="card-metric">
                         <div class="cm-label">Predicted Winner</div>
-                        <div class="cm-value" style="font-size:1.1rem;">{winner}</div>
+                        <div class="cm-value" style="font-size:1.1rem;">{view["winner"]}</div>
                       </div>
                       <div class="card-metric">
                         <div class="cm-label">Confidence</div>
-                        <div class="cm-value" style="font-size:1.1rem;">{confidence}</div>
+                        <div class="cm-value" style="font-size:1.1rem;">{view["confidence"]}</div>
                       </div>
                       <div class="card-metric">
                         <div class="cm-label">Bet Side</div>
-                        <div class="cm-value" style="font-size:1.1rem;">{rec_display}</div>
+                        <div class="cm-value" style="font-size:1.1rem;">{view["bet_side"]}</div>
                       </div>
                     </div>
-                    <div class="card-metric-row" style="margin-top:2px;">
-                      <div class="card-metric">
-                        <div class="cm-label">Home {home[:18]}</div>
-                        <div style="font-size:.9rem;color:#8B8F97;">{home_prob:.1%}</div>
-                      </div>
-                      <div class="card-metric">
-                        <div class="cm-label">Draw</div>
-                        <div style="font-size:.9rem;color:#8B8F97;">{draw_prob:.1%}</div>
-                      </div>
-                      <div class="card-metric">
-                        <div class="cm-label">Away {away[:18]}</div>
-                        <div style="font-size:.9rem;color:#8B8F97;">{away_prob:.1%}</div>
-                      </div>
-                    </div>
+                    {probs_html}
                     """,
                 )

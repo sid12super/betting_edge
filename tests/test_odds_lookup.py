@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+
 from betting_edge.agents.odds import extract_h2h_odds, fetch_odds_for_match, match_odds_event
 from betting_edge.data import repository
 
@@ -95,3 +97,69 @@ def test_fetch_odds_for_match_uses_db_then_live_api(tmp_path):
 
     cached = fetch_odds_for_match(55, db_path=db_path, odds_agent=FakeOddsAgent([]))
     assert cached["away_team_odds"] == 4.10
+
+
+def test_fetch_odds_for_match_refreshes_stale_stored_odds(tmp_path):
+    db_path = str(tmp_path / "stale.db")
+    repository.init_database(db_path)
+    repository.store_match(
+        {
+            "fixture": {
+                "id": 77,
+                "date": "2026-12-01T15:00:00Z",
+                "status": {"long": "SCHEDULED"},
+                "venue": {"name": "Anfield"},
+            },
+            "league": {"id": 39, "name": "Premier League", "season": 2026},
+            "teams": {
+                "home": {"id": 1, "name": "Liverpool FC"},
+                "away": {"id": 2, "name": "Arsenal FC"},
+            },
+            "goals": {"home": None, "away": None},
+        },
+        "football",
+        db_path,
+    )
+    repository.store_odds(77, "Old Book", 1.50, 3.10, 5.00, db_path)
+    conn = repository.connect(db_path)
+    stale_stamp = (datetime.utcnow() - timedelta(hours=12)).isoformat()
+    conn.execute("UPDATE odds SET last_updated = ? WHERE match_id = ?", (stale_stamp, 77))
+    conn.commit()
+    conn.close()
+
+    fake = FakeOddsAgent(
+        [
+            {
+                "home_team": "Liverpool",
+                "away_team": "Arsenal",
+                "bookmakers": [
+                    {
+                        "title": "FreshBook",
+                        "markets": [
+                            {
+                                "key": "h2h",
+                                "outcomes": [
+                                    {"name": "Liverpool", "price": 1.95},
+                                    {"name": "Arsenal", "price": 3.90},
+                                    {"name": "Draw", "price": 3.40},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    )
+    odds = fetch_odds_for_match(77, db_path=db_path, odds_agent=fake)
+    assert odds["home_team_odds"] == 1.95
+    assert fake.calls, "stale stored odds should trigger a live Odds API fetch"
+
+    refreshed = fetch_odds_for_match(77, db_path=db_path, odds_agent=FakeOddsAgent([]))
+    assert refreshed["home_team_odds"] == 1.95
+
+    conn = repository.connect(db_path)
+    conn.execute("UPDATE odds SET last_updated = ? WHERE match_id = ?", (stale_stamp, 77))
+    conn.commit()
+    conn.close()
+    unavailable = fetch_odds_for_match(77, db_path=db_path, odds_agent=FakeOddsAgent([]))
+    assert unavailable is None

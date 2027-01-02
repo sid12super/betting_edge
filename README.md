@@ -199,7 +199,9 @@ python -m training.train --sample
 
 `python train_xgboost.py --sample` is the same command. Artifacts are written to `models/football_xgb.json`, `models/college_football_xgb.json`, `models/basketball_xgb.json`, `models/calibrators.pkl`, and `models/predictor_meta.json`. A copy of the soccer model is also saved as `xgb_model.json`. These files are small enough for Streamlit Community Cloud and do not use Git LFS.
 
-Stored odds older than `ODDS_STALENESS_HOURS` (default 6) are treated as stale. Override that window with the `ODDS_STALENESS_HOURS` environment variable.
+The committed models were trained on sample CSVs. CollegeFootballData and CollegeBasketballData often store school names (`Duke`, `Appalachian State`) while the sample files use other labels (`Duke Blue Devils`, `App State`). `training.team_keys` and `betting_edge.data.team_names` map those common API names onto the sample keys so live college teams can reuse sample history. After you fetch finished matches with real API keys, retrain from `betting_edge.db` (`python -m training.train --db betting_edge.db`). That rebuild uses the same names the app stores, so the sample-to-API mapping is no longer needed.
+
+Stored odds older than `ODDS_STALENESS_HOURS` (default 6) are treated as stale. Override that window with the `ODDS_STALENESS_HOURS` environment variable. Live odds lookup uses the same freshness rule: a stale stored row is ignored and a cached Odds API fetch is attempted instead.
 
 ---
 
